@@ -1,5 +1,228 @@
+window.TouchlineMarket=(function(){
+'use strict';
+const clubData={
+ 'Real Madrid':[98,185,'Protective'],'Barcelona':[96,145,'Financially focused'],'Bayern Munich':[95,165,'Protective'],'Manchester City':[94,180,'Market trader'],
+ 'Liverpool':[94,155,'Market trader'],'Arsenal':[92,145,'Protective'],'Paris Saint-Germain':[94,170,'Protective'],'Inter Milan':[89,105,'Financially focused'],
+ 'Chelsea':[89,150,'Market trader'],'Manchester United':[90,145,'Market trader'],'Atlético Madrid':[88,105,'Protective'],'Tottenham Hotspur':[85,115,'Market trader'],
+ 'Borussia Dortmund':[86,85,'Developer'],'Bayer Leverkusen':[85,85,'Developer'],'Aston Villa':[83,95,'Market trader'],'Roma':[82,70,'Financially focused'],
+ 'Porto':[80,55,'Developer'],'Sporting CP':[81,60,'Developer'],'Atalanta':[81,65,'Developer'],'Club Brugge':[76,38,'Developer']
+};
+const policies={
+ 'Protective':{premium:1.38,star:.22,description:'Protects key players and demands a premium.'},
+ 'Financially focused':{premium:1.10,star:.12,description:'More willing to sell when finances improve.'},
+ 'Market trader':{premium:1.23,star:.16,description:'Negotiates actively and values a profitable deal.'},
+ 'Developer':{premium:1.30,star:.19,description:'Develops talent and seeks a strong return on young players.'}
+};
+const clamp=(n,a,b)=>Math.max(a,Math.min(b,n));
+const round=n=>Math.round(n*10)/10;
+const hash=x=>[...String(x)].reduce((a,c)=>(Math.imul(a,31)+c.charCodeAt(0))>>>0,17);
+const rand=x=>(hash(x)%10000)/10000;
+const roleWeight={'Star':1.17,'Important':1.08,'Rotation':1,'Prospect':.94};
+const roles=Object.keys(roleWeight);
+const valueEstimate=p=>round(Math.max(.2,15*Math.exp((p.ovr-78)/7.4)*(p.age<=23?1.2:p.age>=32?.45:p.age>=29?.75:1)));
+function init(s,clubs,existing=false){
+ if(s.market?.version===1)return;
+ let oldBudget=s.budget??80;
+ let m={version:1,week:existing?s.day:0,clubs:{},players:{},bids:[],news:[],scouted:{},cup:null};
+ for(let c of clubs){
+  let [prestige,budget,policy]=clubData[c.name]||[75,40,'Market trader'];
+  let cash=c.name===s.club&&existing?Math.max(0,budget+oldBudget-80):budget;
+  m.clubs[c.name]={heritage:prestige,prestige,budget:round(cash),policy,trophies:0,wins:0};
+  for(let p of s.rosters[c.name]||[]){
+   let seed=clubs.flatMap(x=>x.players).find(x=>x.id===p.id)?.marketSeed||p.marketSeed;
+   let value=seed?.value>0?seed.value:valueEstimate(p);
+   m.players[p.id]={value:round(value),initial:round(value),source:seed?.source||null,kind:seed?.kind||'Game estimate',
+    wage:Math.round(5+value*1.6+Math.max(0,p.ovr-82)*2.5),
+    years:round(1.7+rand(p.id+'contract')*3.2),form:6.7,apps:0,goals:0,assists:0,
+    ambition:.35+rand(p.id+'ambition')*.65,loyalty:rand(p.id+'loyalty'),role:'Rotation',lastMove:-100};
+  }
+ }
+ for(let c of clubs){
+  let wages=(s.rosters[c.name]||[]).reduce((n,p)=>n+m.players[p.id].wage,0);
+  m.clubs[c.name].wageLimit=Math.round(wages*1.18+80);
+ }
+ let seeded=clubs.slice().sort((a,b)=>m.clubs[b.name].prestige-m.clubs[a.name].prestige).map(c=>c.name);
+ m.cup={remaining:seeded.slice(0,12),preliminary:seeded.slice(12),round:0,champion:null};
+ s.market=m;s.budget=m.clubs[s.club].budget;
+ addNews(s,'Transfer department ready. Published market values are starting estimates for this career.');
+}
+function addNews(s,text){s.market.news.unshift({week:s.market.week,text});s.market.news=s.market.news.slice(0,100)}
+function owner(s,id){return Object.keys(s.rosters).find(c=>s.rosters[c].some(p=>p.id===id))}
+function player(s,c,id){return s.rosters[c]?.find(p=>p.id===id)}
+function payroll(s,c){return s.rosters[c].reduce((n,p)=>n+(s.market.players[p.id]?.wage||0),0)}
+function windowOpen(s){return s.day<8||(s.day>=18&&s.day<24)}
+function expectedRole(s,to,p){
+ let same=s.rosters[to].filter(x=>x.role===p.role).sort((a,b)=>b.ovr-a.ovr);
+ let better=same.filter(x=>x.ovr>=p.ovr+2).length;
+ return better===0&&p.ovr>=84?'Star':better===0?'Important':p.age<=21&&better>=2?'Prospect':better>=2?'Rotation':'Important';
+}
+function demand(s,p){let x=s.market.players[p.id];return Math.max(3,Math.round(x.wage*(1.06+x.ambition*.12)))}
+function quote(s,from,p,to){
+ let m=s.market,x=m.players[p.id],seller=m.clubs[from],buyer=m.clubs[to],pol=policies[seller.policy];
+ let sorted=s.rosters[from].slice().sort((a,b)=>b.ovr-a.ovr),rank=sorted.findIndex(q=>q.id===p.id);
+ let importance=rank<3?1:rank<11?.55:.15;
+ let contract=x.years<1.2?.65:x.years<2?.84:x.years>3?1.08:1;
+ let rivalry=byCountry(from)===byCountry(to)?1.08:1;
+ let price=round(Math.max(.3,x.value*(pol.premium+pol.star*importance)*contract*rivalry));
+ let min=round(price*(seller.policy==='Protective'?.95:seller.policy==='Financially focused'?.88:.92));
+ let reason=seller.policy==='Protective'&&importance>.5?'Key player under contract. The club wants strong compensation.':
+ seller.policy==='Developer'&&p.age<=23?'The club wants a premium for a developing player.':
+ x.years<1.2?'Short contract reduces the asking price.':seller.policy==='Financially focused'?'The club will consider a financially attractive offer.':'The club values the player’s squad importance and contract.';
+ return {ask:price,min,wage:demand(s,p),profile:seller.policy,reason,role:expectedRole(s,to,p)};
+}
+// Country is supplied at initialization through the fixed competition membership.
+let countries={'Real Madrid':'Spain','Barcelona':'Spain','Atlético Madrid':'Spain','Bayern Munich':'Germany','Borussia Dortmund':'Germany','Bayer Leverkusen':'Germany','Manchester City':'England','Liverpool':'England','Arsenal':'England','Chelsea':'England','Manchester United':'England','Tottenham Hotspur':'England','Aston Villa':'England','Paris Saint-Germain':'France','Inter Milan':'Italy','Roma':'Italy','Atalanta':'Italy','Porto':'Portugal','Sporting CP':'Portugal','Club Brugge':'Belgium'};
+function byCountry(c){return countries[c]||c}
+function interest(s,p,from,to,wage,role){
+ let x=s.market.players[p.id],dest=s.market.clubs[to],origin=s.market.clubs[from],wanted=expectedRole(s,to,p);
+ let rw={'Star':4,'Important':2,'Rotation':-1,'Prospect':p.age<=21?1:-5};
+ let shortfall=roleWeight[role]<roleWeight[wanted]-.06?-5:roleWeight[role]>roleWeight[wanted]+.08?-7:0;
+ return 50+(dest.prestige-origin.prestige)*x.ambition*.70+(wage/demand(s,p)-1)*20+(rw[role]||0)+shortfall-x.loyalty*3;
+}
+function available(s,from,p){
+ let squad=s.rosters[from],last=s.market.players[p.id].lastMove;
+ return (last<0||s.market.week-last>=3)&&squad.length>14&&(p.role!=='GK'||squad.filter(q=>q.role==='GK').length>1);
+}
+function canAfford(s,to,p,fee,wage){
+ let c=s.market.clubs[to];return s.rosters[to].length<32&&fee<=c.budget&&payroll(s,to)+wage<=c.wageLimit;
+}
+function active(s,id){return s.market.bids.filter(b=>b.player===id&&b.status==='Open'&&b.expires>s.market.week)}
+function survey(s,from,p){
+ let m=s.market,k=p.id+':'+m.week;if(!windowOpen(s)||m.scouted[k])return;
+ m.scouted[k]=true;
+ if(!available(s,from,p)||active(s,p.id).length)return;
+ let options=Object.keys(m.clubs).filter(c=>c!==from&&c!==s.club).map(c=>{
+  let q=quote(s,from,p,c),w=Math.round(q.wage*(1.02+rand(k+c+'w')*.20)),fee=round(q.ask*(.98+rand(k+c+'f')*.20));
+  let role=q.role,score=interest(s,p,from,c,w,role);
+  return {c,fee,wage:w,role,score,priority:score+rand(k+c)*8};
+ }).filter(b=>canAfford(s,b.c,p,b.fee,b.wage)&&b.score>=43).sort((a,b)=>b.priority-a.priority);
+ let count=rand(k+'count')<.35?0:rand(k+'count')<.80?1:2;
+ for(let b of options.slice(0,count))m.bids.push({player:p.id,from,to:b.c,fee:b.fee,wage:b.wage,role:b.role,score:b.score,status:'Open',expires:m.week+2});
+}
+function complete(s,from,to,p,fee,wage,role){
+ if(!player(s,from,p.id)||from===to||!available(s,from,p)||!canAfford(s,to,p,fee,wage))return {ok:false,text:'The deal is no longer affordable or the squad cannot release this player.'};
+ let m=s.market,x=m.players[p.id];
+ s.rosters[from].splice(s.rosters[from].findIndex(q=>q.id===p.id),1);s.rosters[to].push(p);
+ m.clubs[to].budget=round(m.clubs[to].budget-fee);m.clubs[from].budget=round(m.clubs[from].budget+fee);
+ x.wage=wage;x.years=4;x.role=role;x.lastMove=m.week;x.form=6.7;
+ for(let b of active(s,p.id))b.status=b.to===to?'Accepted':'Closed';
+ s.budget=m.clubs[s.club].budget;
+ addNews(s,p.name+' joined '+to+' from '+from+' for €'+fee.toFixed(1)+'m.');
+ return {ok:true,text:p.name+' signed for €'+fee.toFixed(1)+'m.'};
+}
+function negotiate(s,from,p,to,fee,wage,role){
+ if(!windowOpen(s))return {ok:false,text:'The transfer window is closed.'};
+ if(!player(s,from,p.id)||!available(s,from,p))return {ok:false,text:'The selling club cannot release this player.'};
+ if(!Number.isFinite(fee)||!Number.isFinite(wage)||fee<0||wage<0||!roles.includes(role))return {ok:false,text:'Enter a valid fee, wage and squad role.'};
+ if(!canAfford(s,to,p,fee,wage))return {ok:false,text:'Offer exceeds the transfer or wage budget.'};
+ let q=quote(s,from,p,to);
+ if(fee<q.min){
+  if(fee<q.min*.72)return {ok:false,text:'The club rejected the offer as too low.'};
+  return {ok:false,counter:true,fee:q.min,wage,text:'The club countered on the transfer fee.'};
+ }
+ if(wage<q.wage){
+  if(wage<q.wage*.75)return {ok:false,text:'The player rejected the wage offer.'};
+  return {ok:false,counter:true,fee,wage:q.wage,text:'The player requests a higher weekly wage.'};
+ }
+ let score=interest(s,p,from,to,wage,role),rivals=active(s,p.id).filter(b=>b.to!==to).sort((a,b)=>b.score-a.score);
+ if(score<42)return {ok:false,text:'The player is not interested in this move.'};
+ if(rivals.length&&score<=rivals[0].score+1){
+  let nextW=Math.ceil(wage+q.wage*(rivals[0].score+2-score)/20);
+  if(nextW>q.wage*2.3)return {ok:false,text:'The player prefers a rival club.'};
+  return {ok:false,counter:true,fee,wage:nextW,text:'The player prefers a rival offer. Improve the wage or squad role.'};
+ }
+ return complete(s,from,to,p,fee,wage,role);
+}
+function incoming(s){return s.market.bids.filter(b=>b.from===s.club&&b.status==='Open'&&b.expires>s.market.week)}
+function respond(s,index,accept){
+ let b=s.market.bids[index];if(!b||b.status!=='Open'||b.expires<=s.market.week||b.from!==s.club)return {ok:false,text:'This offer has expired.'};
+ if(accept&&!windowOpen(s)){b.status='Expired';return {ok:false,text:'The transfer window has closed.'}}
+ if(!accept){b.status='Rejected';return {ok:true,text:'Offer declined.'}}
+ let p=player(s,b.from,b.player);if(!p)return {ok:false,text:'Player has already moved.'};
+ return complete(s,b.from,b.to,p,b.fee,b.wage,b.role);
+}
+function allocate(s,amount){
+ // Positive amounts move transfer funds into an annual wage allowance.
+ if(!Number.isFinite(amount)||Math.abs(amount)>1000)return {ok:false,text:'Enter a valid amount in millions.'};
+ let c=s.market.clubs[s.club],weekly=Math.round(amount*1000/52),cash=round(c.budget-amount),limit=c.wageLimit+weekly;
+ if(cash<0||limit<payroll(s,s.club))return {ok:false,text:'The allocation would exceed available funds or reduce wages below commitments.'};
+ c.budget=cash;c.wageLimit=limit;s.budget=cash;return {ok:true,text:'Club budgets updated.'};
+}
+function cupRound(s,simulate,day=s.day){
+ let cup=s.market.cup;if(cup.champion||![4,12,20,28,36].includes(day))return;
+ let entrants=cup.round===0?cup.preliminary:cup.remaining;
+ let winners=[];
+ for(let i=0;i<entrants.length;i+=2){
+  let a=entrants[i],b=entrants[i+1];if(!b){winners.push(a);continue}
+  let r=simulate(a,b,false),win=r.hg===r.ag?(rand(s.market.week+a+b)>.5?a:b):r.hg>r.ag?a:b;
+  winners.push(win);
+  if(a===s.club||b===s.club)addNews(s,'Cup: '+a+' '+r.hg+'–'+r.ag+' '+b+'. '+win+' advance.');
+ }
+ cup.remaining=cup.round===0?cup.remaining.concat(winners):winners;cup.round++;
+ if(cup.remaining.length===1){cup.champion=cup.remaining[0];s.market.clubs[cup.champion].trophies++;addNews(s,cup.champion+' won the Touchline Cup.')}
+}
+function catchup(s,simulate){for(let day of [4,12,20,28,36])if(day<=s.day)cupRound(s,simulate,day)}
+function advance(s,clubs,results,getXI,simulate){
+ let m=s.market;m.week++;
+ for(let r of results){
+  for(let c of [r.h,r.a]){
+   let won=(c===r.h?r.hg:r.ag)>(c===r.h?r.ag:r.hg);
+   let ids=new Set(getXI(c));
+   for(let p of s.rosters[c]){
+    let x=m.players[p.id],played=ids.has(p.id),goals=(r.events||[]).filter(e=>e.kind==='Goal'&&e.text.startsWith(p.name+' scores for '+c+' ·')).length;
+    if(played||goals){x.apps++;x.goals+=goals}
+    let performance=played||goals?clamp(6.4+(won?.25:0)+goals*.65+(rand(p.id+m.week+'form')-.5)*.8,5.6,9.3):6.35;
+    x.form=+(x.form*.78+performance*.22).toFixed(2);
+    let ageFactor=p.age<=23?1.0015:p.age>=32?.9965:1;
+    let trend=clamp(1+(x.form-6.7)*.007+(played?.001:-.002),.984,1.016);
+    x.value=Math.round(clamp(x.value*ageFactor*trend,.1,350)*100)/100;
+    x.years=Math.max(.1,Math.round((x.years-1/38)*100)/100);
+   }
+   let state=m.clubs[c];state.budget=round(state.budget+(won?2.2:1.4));
+   let table=s.table[c],pct=table.p?table.pts/(table.p*3):.5;
+   let top=s.rosters[c].slice().sort((a,b)=>b.ovr-a.ovr).slice(0,11);
+   let strength=top.reduce((n,p)=>n+p.ovr,0)/Math.max(1,top.length);
+   let trophyScore=Math.min(100,55+state.trophies*15);
+   let target=state.heritage*.55+strength*.25+(55+pct*45)*.12+trophyScore*.08;
+   state.prestige=round(clamp(state.prestige*.88+target*.12,35,99));
+  }
+ }
+ cupRound(s,simulate);
+ if(s.day===38){
+  let champion=Object.entries(s.table).sort((a,b)=>b[1].pts-a[1].pts||(b[1].gf-b[1].ga)-(a[1].gf-a[1].ga))[0][0];
+  m.clubs[champion].trophies++;m.clubs[champion].prestige=Math.min(99,m.clubs[champion].prestige+2);
+  addNews(s,champion+' won the exhibition league.');
+ }
+ // Resolve AI offers after a short decision period. Human-owned players require approval.
+ let due=m.bids.filter(b=>b.status==='Open'&&b.expires<=m.week);
+ for(let b of due){
+  if(b.from===s.club||!windowOpen(s)){b.status='Expired';continue}
+  let p=player(s,b.from,b.player);if(!p){b.status='Closed';continue}
+  let q=quote(s,b.from,p,b.to);
+  if(b.fee>=q.min&&b.wage>=q.wage&&b.score>=42){let result=complete(s,b.from,b.to,p,b.fee,b.wage,b.role);if(!result.ok)b.status='Expired'}else b.status='Rejected';
+ }
+ if(windowOpen(s)){
+  let candidates=Object.keys(s.rosters).flatMap(c=>s.rosters[c].filter(p=>p.ovr>=75).map(p=>({c,p,k:rand(p.id+m.week+'target')}))).sort((a,b)=>a.k-b.k).slice(0,8);
+  for(let {c,p} of candidates){
+   if(c===s.club){
+    if(active(s,p.id).length||!available(s,c,p))continue;
+    let to=Object.keys(m.clubs).filter(n=>n!==c).sort((a,b)=>m.clubs[b].prestige-m.clubs[a].prestige)[Math.floor(rand(p.id+m.week)*8)];
+    if(!to)continue;
+    let q=quote(s,c,p,to),fee=round(q.ask*1.05),wage=Math.round(q.wage*1.12),role=q.role;
+    if(canAfford(s,to,p,fee,wage))m.bids.push({player:p.id,from:c,to,fee,wage,role,score:interest(s,p,c,to,wage,role),status:'Open',expires:m.week+2});
+   }else survey(s,c,p);
+  }
+ }
+ m.bids=m.bids.filter(b=>b.status==='Open'||b.expires>m.week-8).slice(-250);
+ for(let k of Object.keys(m.scouted))if(+k.split(':').pop()<m.week-2)delete m.scouted[k];
+ s.budget=m.clubs[s.club].budget;
+}
+return {init,quote,negotiate,complete,advance,survey,active,incoming,respond,allocate,owner,player,payroll,windowOpen,policies,roles,demand,interest,catchup};
+})();
+
 (function(){
 'use strict';
+const market=window.TouchlineMarket;
 const clubs=window.FOOTBALL_DB.clubs;
 const app=document.getElementById('app'), key='touchline-manager-v1';
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -13,11 +236,12 @@ function squad(c){return s.rosters[c]||[]}
 function selectXI(c,shape){const available=squad(c).slice().sort((a,b)=>ovr(b)-ovr(a)),used=new Set();return shapes[shape].map(r=>{let p=available.find(x=>!used.has(x.id)&&pos(x)===r)||available.find(x=>!used.has(x.id)&&((r==='GK')===(pos(x)==='GK')));if(p)used.add(p.id);return p?.id}).filter(Boolean)}
 function schedule(){let a=clubs.map(c=>c.name),rounds=[];if(a.length%2)a.push(null);for(let r=0;r<a.length-1;r++){let pairs=[];for(let i=0;i<a.length/2;i++){let h=a[i],v=a[a.length-1-i];if(h&&v)pairs.push((r+i)%2?[v,h]:[h,v])}rounds.push(pairs);a.splice(1,0,a.pop())}return rounds.concat(rounds.map(r=>r.map(([h,a])=>[a,h])))}
 const fixtures=schedule();
-function fresh(name){s={version:1,club:name,day:0,rosters:Object.fromEntries(clubs.map(c=>[c.name,c.players.map(p=>({...p,fitness:100}))])),table:Object.fromEntries(clubs.map(c=>[c.name,{p:0,w:0,d:0,l:0,gf:0,ga:0,pts:0}])),shape:'4-3-3',mentality:'Balanced',press:'Standard',tempo:'Standard',training:'Balanced',budget:80,history:[],xi:[]};s.xi=selectXI(name,s.shape);live=null;save()}
+function fresh(name){s={version:1,club:name,day:0,rosters:Object.fromEntries(clubs.map(c=>[c.name,c.players.map(p=>({...p,fitness:100}))])),table:Object.fromEntries(clubs.map(c=>[c.name,{p:0,w:0,d:0,l:0,gf:0,ga:0,pts:0}])),shape:'4-3-3',mentality:'Balanced',press:'Standard',tempo:'Standard',training:'Balanced',budget:80,history:[],xi:[]};s.xi=selectXI(name,s.shape);live=null;market.init(s,clubs);save()}
 function save(){try{localStorage.setItem(key,JSON.stringify(s))}catch(e){message='Browser storage is unavailable.'}}
 try{let saved=JSON.parse(localStorage.getItem(key));if(saved?.version===1&&byName(saved.club)&&saved.rosters&&saved.table)s=saved}catch(e){}
 if(!s)fresh(clubs[0].name);
 if(s.ratingRevision!==window.FOOTBALL_DB.ratingRevision){const updated=new Map(clubs.flatMap(c=>c.players).map(p=>[p.id,p]));for(const list of Object.values(s.rosters))for(const p of list){let n=updated.get(p.id);if(n){let fitness=p.fitness;Object.assign(p,JSON.parse(JSON.stringify(n)));p.fitness=fitness}}s.ratingRevision=window.FOOTBALL_DB.ratingRevision;save();}
+if(!s.market){market.init(s,clubs,true);market.catchup(s,simulate);save()}
 function find(c,id){return squad(c).find(p=>p.id===id)}
 function rating(c){let ids=c===s.club?s.xi:selectXI(c,'4-3-3');let ps=ids.map(id=>find(c,id)).filter(Boolean);return ps.length?ps.reduce((n,p)=>n+ovr(p)*(0.83+0.17*p.fitness/100),0)/ps.length:65}
 function league(){return Object.entries(s.table).sort((a,b)=>b[1].pts-a[1].pts||(b[1].gf-b[1].ga)-(a[1].gf-a[1].ga)||b[1].gf-a[1].gf||a[0].localeCompare(b[0]))}
@@ -53,21 +277,103 @@ function simulate(h,a,managed=false){
 function record(r){for(const [c,g,k] of [[r.h,r.hg,r.ag],[r.a,r.ag,r.hg]]){let t=s.table[c];t.p++;t.gf+=g;t.ga+=k;if(g>k){t.w++;t.pts+=3}else if(g===k){t.d++;t.pts++}else t.l++}}
 function start(){let pair=next();if(!pair||live)return;let r=simulate(pair[0],pair[1],true);live={r,minute:0};view='Match';render()}
 function advance(n){if(!live)return;live.minute=Math.min(90,live.minute+n);render()}
-function finish(){if(!live||live.minute<90)return;let r=live.r;let round=fixtures[s.day];for(const [h,a] of round){let result=h===r.h&&a===r.a?r:simulate(h,a);record(result);s.history.push({...result,day:s.day,events:undefined})}s.day++;for(const p of squad(s.club)){p.fitness=Math.min(100,Math.max(65,p.fitness-(s.xi.includes(p.id)?(s.press==='High'?8:5):1)+(s.training==='Recovery'?4:2)));if(p.age<25&&p.ovr<p.potential&&['Technical','Physical'].includes(s.training)&&Math.random()<.12){p.ovr++;let k=s.training==='Physical'?'Stamina':'FirstTouch';if(p.attributes[k]!=null)p.attributes[k]=Math.min(99,p.attributes[k]+1)}};save();live=null;view='Overview';message='Matchday completed · '+r.h+' '+r.hg+'–'+r.ag+' '+r.a;render()}
+function finish(){if(!live||live.minute<90)return;let r=live.r;let round=fixtures[s.day],results=[];for(const [h,a] of round){let result=h===r.h&&a===r.a?r:simulate(h,a);record(result);results.push(result);s.history.push({...result,day:s.day,events:undefined})}s.day++;market.advance(s,clubs,results,c=>c===s.club?s.xi:selectXI(c,'4-3-3'),simulate);for(const p of squad(s.club)){p.fitness=Math.min(100,Math.max(65,p.fitness-(s.xi.includes(p.id)?(s.press==='High'?8:5):1)+(s.training==='Recovery'?4:2)));if(p.age<25&&p.ovr<p.potential&&['Technical','Physical'].includes(s.training)&&Math.random()<.12){p.ovr++;let k=s.training==='Physical'?'Stamina':'FirstTouch';if(p.attributes[k]!=null)p.attributes[k]=Math.min(99,p.attributes[k]+1)}};save();live=null;view='Overview';message='Matchday completed · '+r.h+' '+r.hg+'–'+r.ag+' '+r.a;render()}
 function shell(content){let nav=['Overview','Squad','Tactics','Match','League','Transfers','Training','Save & settings'];return '<aside><div class="brand">◈ Touchline</div><small>Manager studio</small><div class="sidehead">MANAGEMENT</div>'+nav.map(n=>'<button class="nav '+(n===view?'active':'')+'" data-nav="'+esc(n)+'">'+esc(n)+'</button>').join('')+'<div class="asidefoot sidehead">2026/27 · PROTOTYPE</div></aside><main><div class="top"><div><div class="eyebrow">Manager career</div><strong>'+esc(s.club)+'</strong> <span class="pill">Matchday '+Math.min(s.day+1,fixtures.length)+' / '+fixtures.length+'</span></div><select id="clubSelect" aria-label="Choose club">'+clubs.map(c=>'<option '+(c.name===s.club?'selected':'')+'>'+esc(c.name)+'</option>').join('')+'</select></div>'+ (message?'<div class="notice">'+esc(message)+' <button data-act="dismiss">Dismiss</button></div>':'')+content+'</main>'+modal}
-function overview(){let p=next(),rank=league().findIndex(([c])=>c===s.club)+1,c=byName(s.club),last=s.history.filter(r=>r.h===s.club||r.a===s.club).slice(-5).reverse();return '<section class="hero"><div class="eyebrow">Club headquarters</div><h1>'+esc(s.club)+'</h1><p>'+esc(c.league)+' · UEFA rank '+(c.rank||'—')+' · '+esc(c.country)+'</p><div class="row"><button class="primary" data-act="start" '+(!p?'disabled':'')+'>Play next match</button><button data-nav="Tactics">Prepare tactics</button></div></section><div class="grid">'+[['League position',rank+' / '+clubs.length],['Squad strength',Math.round(rating(s.club))],['Transfer budget',money(s.budget)],['Next fixture',p?esc(p[0]===s.club?p[1]:p[0]):'Season complete']].map(([a,b])=>'<div class="card"><small>'+a+'</small><div class="number">'+b+'</div></div>').join('')+'</div><div class="split"><section class="card"><h2>Club identity</h2><p>'+esc(c.style)+'</p><h3>Strengths</h3>'+c.strengths.map(x=>'<span class="pill">'+esc(x)+'</span>').join('')+'<h3 style="margin-top:15px">Risks</h3>'+c.risks.map(x=>'<span class="pill">'+esc(x)+'</span>').join('')+'<p><small>'+esc(c.sourceNote||'Scouting interpretation')+'</small></p></section><section class="card"><h2>Recent results</h2>'+(last.length?last.map(r=>'<p>'+esc(r.h)+' <b>'+r.hg+'–'+r.ag+'</b> '+esc(r.a)+'</p>').join(''):'<p class="muted">Your season starts with the next match.</p>')+'</section></div>'}
+function overview(){let p=next(),rank=league().findIndex(([c])=>c===s.club)+1,c=byName(s.club),last=s.history.filter(r=>r.h===s.club||r.a===s.club).slice(-5).reverse();return '<section class="hero"><div class="eyebrow">Club headquarters</div><h1>'+esc(s.club)+'</h1><p>'+esc(c.league)+' · UEFA rank '+(c.rank||'—')+' · '+esc(c.country)+'</p><div class="row"><button class="primary" data-act="start" '+(!p?'disabled':'')+'>Play next match</button><button data-nav="Tactics">Prepare tactics</button></div></section><div class="grid">'+[['Club prestige',s.market.clubs[s.club].prestige.toFixed(1)],['League position',rank+' / '+clubs.length],['Squad strength',Math.round(rating(s.club))],['Transfer budget',money(s.budget)],['Next fixture',p?esc(p[0]===s.club?p[1]:p[0]):'Season complete']].map(([a,b])=>'<div class="card"><small>'+a+'</small><div class="number">'+b+'</div></div>').join('')+'</div><div class="split"><section class="card"><h2>Club identity</h2><p>'+esc(c.style)+'</p><h3>Strengths</h3>'+c.strengths.map(x=>'<span class="pill">'+esc(x)+'</span>').join('')+'<h3 style="margin-top:15px">Risks</h3>'+c.risks.map(x=>'<span class="pill">'+esc(x)+'</span>').join('')+'<p><small>'+esc(c.sourceNote||'Scouting interpretation')+'</small></p></section><section class="card"><h2>Recent results</h2>'+(last.length?last.map(r=>'<p>'+esc(r.h)+' <b>'+r.hg+'–'+r.ag+'</b> '+esc(r.a)+'</p>').join(''):'<p class="muted">Your season starts with the next match.</p>')+'</section></div>'}
 function squadView(){let ps=squad(s.club).slice().sort((a,b)=>b.ovr-a.ovr);return '<h1>Squad</h1><p class="muted">Select a player to view attributes, traits and potential.</p><div class="card scroll"><table><thead><tr><th>Player</th><th>Role</th><th>Age</th><th>OVR</th><th>POT</th><th>Fitness</th><th>Status</th></tr></thead><tbody>'+ps.map(p=>'<tr><td><button data-player="'+esc(p.id)+'">'+esc(p.name)+'</button></td><td>'+esc(p.position)+'</td><td>'+p.age+'</td><td><b>'+p.ovr+'</b></td><td>'+p.potential+'</td><td>'+p.fitness+'%</td><td>'+(s.xi.includes(p.id)?'Starting XI':'Squad')+'</td></tr>').join('')+'</tbody></table></div>'}
 function tactics(){let slots=shapes[s.shape],ps=squad(s.club);return '<h1>Tactics</h1><div class="card"><div class="row">'+[['shape','Formation',Object.keys(shapes)],['mentality','Mentality',['Defensive','Balanced','Attacking']],['press','Press',['Low','Standard','High']],['tempo','Tempo',['Slow','Standard','Fast']]].map(([k,l,opts])=>'<label>'+l+'<br><select data-setting="'+k+'">'+opts.map(o=>'<option '+(s[k]===o?'selected':'')+'>'+o+'</option>').join('')+'</select></label>').join('')+'</div></div><div class="split" style="margin-top:16px"><div class="pitch">'+[[0],[1,2,3,4],[5,6,7],[8,9,10]].map(line=>'<div class="line">'+line.map(i=>'<div class="playerdot">'+slots[i]+'<br>'+esc(find(s.club,s.xi[i])?.name||'Empty')+'</div>').join('')+'</div>').join('')+'</div><div class="card"><h2>Starting eleven</h2>'+slots.map((r,i)=>'<label class="row spread" style="margin:5px 0">'+r+'<select data-slot="'+i+'">'+ps.filter(p=>(r==='GK')===(pos(p)==='GK')).map(p=>'<option value="'+esc(p.id)+'" '+(s.xi[i]===p.id?'selected':'')+'>'+esc(p.name)+' · '+p.ovr+'</option>').join('')+'</select></label>').join('')+'</div></div>'}
 function matchView(){if(!live)return '<h1>Match centre</h1><div class="card"><p>'+(next()?'Next fixture · '+esc(next().join(' vs ')):'Season complete')+'</p><button class="primary" data-act="start" '+(!next()?'disabled':'')+'>Kick off</button></div>';let {r,minute}=live,ev=r.events.filter(e=>e.m<=minute),hg=ev.filter(e=>e.kind==='Goal'&&e.text.includes(' for '+r.h+' ·')).length,ag=ev.filter(e=>e.kind==='Goal').length-hg;return '<h1>Match centre</h1><div class="hero"><div class="eyebrow">'+(minute===90?'Full time':minute+'′ · Exhibition league')+'</div><h2>'+esc(r.h)+' <span class="number">'+hg+' – '+ag+'</span> '+esc(r.a)+'</h2><div class="row"><button class="primary" data-act="advance" '+(minute===90?'disabled':'')+'>Next 15 minutes</button><button data-act="skip" '+(minute===90?'disabled':'')+'>Simulate to full time</button><button data-act="finish" '+(minute!==90?'disabled':'')+'>Complete matchday</button></div></div><div class="card"><h2>Commentary</h2><div class="log">'+(ev.length?ev.slice().reverse().map(e=>'<p><b>'+e.m+'′</b> · '+esc(e.text)+'</p>').join(''):'<p>Kick-off. Advance the clock to see events.</p>')+'</div></div>'}
 function leagueView(){return '<h1>League table</h1><p class="muted">Cross-league exhibition competition · home and away</p><div class="card scroll"><table><tr><th>#</th><th>Club</th><th>P</th><th>W</th><th>D</th><th>L</th><th>GD</th><th>Pts</th></tr>'+league().map(([n,t],i)=>'<tr><td>'+ (i+1)+'</td><td>'+esc(n)+'</td><td>'+t.p+'</td><td>'+t.w+'</td><td>'+t.d+'</td><td>'+t.l+'</td><td>'+(t.gf-t.ga)+'</td><td><b>'+t.pts+'</b></td></tr>').join('')+'</table></div>'}
-function transfers(){let pool=clubs.filter(c=>c.name!==s.club).flatMap(c=>squad(c.name).map(p=>({...p,from:c.name}))).sort((a,b)=>b.ovr-a.ovr).filter(p=>!filter||(p.name+' '+p.from).toLowerCase().includes(filter.toLowerCase())).slice(0,100);return '<h1>Transfer market</h1><p>Budget <b>'+money(s.budget)+'</b> · Indicative fees are based on rating and age.</p><input id="search" placeholder="Search player or club" value="'+esc(filter)+'"><div class="card scroll" style="margin-top:14px"><table><tr><th>Player</th><th>Club</th><th>OVR</th><th>Fee</th><th></th></tr>'+pool.map(p=>'<tr><td>'+esc(p.name)+'</td><td>'+esc(p.from)+'</td><td>'+p.ovr+'</td><td>'+money(fee(p))+'</td><td><button data-buy="'+esc(p.id)+'" data-from="'+esc(p.from)+'" '+(fee(p)>s.budget?'disabled':'')+'>Sign</button></td></tr>').join('')+'</table></div>'}
-function fee(p){let ageFactor=p.age<=21?1.12:p.age<=25?1:p.age<=28?.83:p.age<=31?.62:.42;return Math.max(.5,Math.round(0.55*Math.exp((p.ovr-68)/5.8)*ageFactor*10)/10)}
+let marketDraft=null,marketTab='Market';
+function marketNav(){
+ return '<div class="row" style="margin:14px 0">'+['Market','Offers','Club profiles','Transfer news','Cup'].map(t=>'<button data-mkt="tab" data-tab="'+esc(t)+'" class="'+(marketTab===t?'primary':'')+'">'+esc(t)+(t==='Offers'?' ('+market.incoming(s).length+')':'')+'</button>').join('')+'</div>';
+}
+function transfers(){
+ let state=s.market,me=state.clubs[s.club],open=market.windowOpen(s);
+ let head='<h1>Transfer centre</h1><div class="grid">'+[
+  ['Transfer budget',money(me.budget)],['Weekly wages','€'+market.payroll(s,s.club)+'k / '+me.wageLimit+'k'],
+  ['Club prestige',me.prestige.toFixed(1)+' / 100'],['Window',open?'Open':'Closed']
+ ].map(([a,b])=>'<div class="card"><small>'+esc(a)+'</small><div class="number">'+esc(b)+'</div></div>').join('')+'</div>'+
+ '<p class="muted">'+(open?'Negotiations are open.':s.day<18?'The next window opens on matchday 19.':'The transfer window is closed for the rest of this season.')+' Market values change with form and playing time.</p><button data-mkt="budget">Adjust budgets</button>'+marketNav();
+ if(marketTab==='Offers'){
+  let bids=market.incoming(s);
+  return head+'<section class="card"><h2>Offers for your players</h2>'+(bids.length?bids.map(b=>{
+   let p=market.player(s,b.from,b.player),i=state.bids.indexOf(b);
+   return '<div class="card" style="margin:10px 0"><h3>'+esc(p?.name||'Player')+' · '+money(b.fee)+'</h3><p>'+esc(b.to)+' · €'+b.wage+'k/week · expires in '+(b.expires-state.week)+' matchdays</p><div class="row"><button class="primary" data-mkt="accept" data-index="'+i+'">Accept offer</button><button data-mkt="decline" data-index="'+i+'">Decline</button></div></div>';
+  }).join(''):'<p class="muted">No active offers for your players.</p>')+'</section>';
+ }
+ if(marketTab==='Club profiles'){
+  return head+'<div class="card scroll"><table><tr><th>Club</th><th>Prestige</th><th>Negotiation approach</th><th>Trophies</th></tr>'+
+   Object.entries(state.clubs).sort((a,b)=>b[1].prestige-a[1].prestige).map(([c,x])=>'<tr><td>'+esc(c)+'</td><td>'+x.prestige.toFixed(1)+'</td><td>'+esc(x.policy)+'<br><small>'+esc(market.policies[x.policy].description)+'</small></td><td>'+x.trophies+'</td></tr>').join('')+'</table></div>';
+ }
+ if(marketTab==='Transfer news'){
+  return head+'<div class="card"><h2>Transfer news</h2>'+state.news.map(n=>'<p><small>Matchday '+n.week+'</small><br>'+esc(n.text)+'</p>').join('')+'</div>';
+ }
+ if(marketTab==='Cup'){
+  let cup=state.cup;
+  return head+'<div class="card"><h2>Touchline Cup</h2><p>'+(cup.champion?'Winners · '+esc(cup.champion):'Round '+(cup.round+1)+' · '+cup.remaining.length+' clubs in the main draw')+'</p><p class="muted">Cup wins increase club prestige.</p>'+cup.remaining.map(c=>'<span class="pill">'+esc(c)+'</span>').join('')+'</div>';
+ }
+ let pool=clubs.filter(c=>c.name!==s.club).flatMap(c=>squad(c.name).map(p=>({...p,from:c.name}))).filter(p=>!filter||(p.name+' '+p.from).toLowerCase().includes(filter.toLowerCase())).sort((a,b)=>state.players[b.id].value-state.players[a.id].value).slice(0,100);
+ return head+'<input id="search" placeholder="Search player or club" value="'+esc(filter)+'"><div class="card scroll" style="margin-top:14px"><table><tr><th>Player</th><th>Club</th><th>OVR</th><th>Market value</th><th>Asking price</th><th>Interest</th><th></th></tr>'+
+ pool.map(p=>{
+  let x=state.players[p.id],q=market.quote(s,p.from,p,s.club),b=market.active(s,p.id).length;
+  return '<tr><td>'+esc(p.name)+'</td><td>'+esc(p.from)+'</td><td>'+p.ovr+'</td><td>'+money(x.value)+'</td><td>'+money(q.ask)+'</td><td>'+(b?b+' rival bid'+(b===1?'':'s'):'—')+'</td><td><button data-mkt="open" data-id="'+esc(p.id)+'" data-from="'+esc(p.from)+'" '+(!open?'disabled':'')+'>Negotiate</button></td></tr>';
+ }).join('')+'</table></div><p class="muted">Values are starting estimates from Transfermarkt where available. Asking prices and wages are simulated.</p>';
+}
+function draftModal(){
+ let d=marketDraft,p=market.player(s,d.from,d.id);if(!p){modal=null;return}
+ let q=market.quote(s,d.from,p,s.club),x=s.market.players[p.id],b=market.active(s,p.id);
+ modal='<div class="overlay"><section class="modal"><div class="row spread"><div class="eyebrow">Transfer negotiation</div><button data-mkt="close">Close</button></div>'+
+ '<h2>'+esc(p.name)+'</h2><p>'+esc(d.from)+' · OVR '+p.ovr+' · '+money(x.value)+' market value</p>'+
+ '<p><span class="pill">'+esc(q.profile)+'</span> '+esc(q.reason)+'</p><p>Asking price <b>'+money(q.ask)+'</b> · Wage request <b>€'+q.wage+'k/week</b> · Contract remaining '+x.years.toFixed(1)+' years</p>'+
+ (x.source?'<p><a class="link" target="_blank" rel="noopener" href="'+esc(x.source)+'">Transfermarkt starting value</a> · '+money(x.initial)+'</p>':'<p class="muted">Starting value estimated by the game.</p>')+
+ '<h3>Rival interest</h3>'+(b.length?b.map(v=>'<p class="pill">'+esc(v.to)+' · '+money(v.fee)+' · €'+v.wage+'k/week</p>').join(''):'<p class="muted">No competing bids currently known.</p>')+
+ '<div class="grid"><label>Transfer fee (€m)<br><input id="mkt-fee" type="number" min="0" step=".1" value="'+d.fee+'"></label>'+
+ '<label>Weekly wage (€k)<br><input id="mkt-wage" type="number" min="0" step="1" value="'+d.wage+'"></label>'+
+ '<label>Squad role<br><select id="mkt-role">'+market.roles.map(r=>'<option '+(d.role===r?'selected':'')+'>'+r+'</option>').join('')+'</select></label></div>'+
+ (d.reply?'<div class="notice">'+esc(d.reply)+(d.counter?'<br><button data-mkt="counter">Use counteroffer</button>':'')+'</div>':'')+
+ '<button class="primary" data-mkt="submit">Submit offer</button></section></div>';
+}
+function marketClick(d){
+ if(!d.mkt)return false;
+ if(d.mkt==='budget'){
+  modal='<div class="overlay"><section class="modal"><div class="row spread"><h2>Adjust budgets</h2><button data-mkt="close">Close</button></div><p>Move funds between transfer spending and annual wages. Enter a positive amount to increase the weekly wage limit, or a negative amount to return funds to transfers.</p><label>Amount (€m) <input id="mkt-allocation" type="number" step=".1" value="5"></label><p><button class="primary" data-mkt="allocate">Apply allocation</button></p></section></div>';render();return true;
+ }
+ if(d.mkt==='allocate'){
+  let result=market.allocate(s,Number(document.getElementById('mkt-allocation').value));modal=null;message=result.text;save();render();return true;
+ }
+ if(d.mkt==='tab'){marketTab=d.tab;modal=null;render();return true}
+ if(d.mkt==='open'){
+  let p=market.player(s,d.from,d.id);if(!p)return true;
+  market.survey(s,d.from,p);let q=market.quote(s,d.from,p,s.club);
+  marketDraft={id:p.id,from:d.from,fee:q.ask,wage:q.wage,role:q.role};draftModal();save();render();return true;
+ }
+ if(d.mkt==='close'){modal=null;marketDraft=null;render();return true}
+ if(d.mkt==='counter'&&marketDraft?.counter){
+  Object.assign(marketDraft,marketDraft.counter);marketDraft.counter=null;marketDraft.reply='Counteroffer entered. Submit when ready.';draftModal();render();return true;
+ }
+ if(d.mkt==='submit'&&marketDraft){
+  let t=marketDraft,p=market.player(s,t.from,t.id);
+  if(!p){modal=null;message='The player has moved.';render();return true}
+  t.fee=Number(document.getElementById('mkt-fee').value);t.wage=Number(document.getElementById('mkt-wage').value);t.role=document.getElementById('mkt-role').value;
+  let result=market.negotiate(s,t.from,p,s.club,t.fee,t.wage,t.role);
+  if(result.ok){modal=null;marketDraft=null;message=result.text;save();render();return true}
+  t.reply=result.text;t.counter=result.counter?{fee:result.fee,wage:result.wage}:null;draftModal();save();render();return true;
+ }
+ if(d.mkt==='accept'||d.mkt==='decline'){
+  let result=market.respond(s,+d.index,d.mkt==='accept');message=result.text;
+  if(result.ok)s.xi=selectXI(s.club,s.shape);
+  save();render();return true;
+ }
+ return true;
+}
+
 function training(){return '<h1>Training</h1><div class="card"><p>Training affects recovery and development after each matchday.</p><label>Focus <select data-setting="training">'+['Balanced','Recovery','Technical','Physical'].map(x=>'<option '+(s.training===x?'selected':'')+'>'+x+'</option>').join('')+'</select></label><p class="muted">Recovery restores extra fitness. Technical and physical sessions develop relevant attributes for younger players.</p></div>'}
-function settings(){return '<h1>Save & settings</h1><div class="card"><p>Career saves automatically in this browser.</p><div class="row"><button data-act="save">Save now</button><button data-act="export">Export career</button><label>Import career <input type="file" id="import" accept=".json"></label></div><p class="muted">Changing clubs starts a new career. Export first to keep your current save.</p><button data-act="reset">Restart career</button></div><div class="card" style="margin-top:14px"><h2>About this database</h2><p>Independent football simulation. Attributes and potential are scouting estimates on a shared global scale. 90+ elite, 86–89 world class, 82–85 strong top-league starter, 78–81 starter, 74–77 rotation, 70–73 depth. Squad sources and available statistics appear in player profiles. The exhibition league and transfer fees are fictional.</p><a class="link" href="https://www.uefa.com/nationalassociations/uefarankings/club/">UEFA club rankings</a></div>'}
+function settings(){return '<h1>Save & settings</h1><div class="card"><p>Career saves automatically in this browser.</p><div class="row"><button data-act="save">Save now</button><button data-act="export">Export career</button><label>Import career <input type="file" id="import" accept=".json"></label></div><p class="muted">Changing clubs starts a new career. Export first to keep your current save.</p><button data-act="reset">Restart career</button></div><div class="card" style="margin-top:14px"><h2>About this database</h2><p>Independent football simulation. Attributes and potential are scouting estimates on a shared global scale. 90+ elite, 86–89 world class, 82–85 strong top-league starter, 78–81 starter, 74–77 rotation, 70–73 depth. Squad sources and available statistics appear in player profiles. The exhibition league, negotiations, wages and changing values are simulated. Initial market values are sourced from Transfermarkt where available.</p><a class="link" href="https://www.uefa.com/nationalassociations/uefarankings/club/">UEFA club rankings</a></div>'}
 function profile(id){let p=find(s.club,id);if(!p)return;modal='<div class="overlay"><section class="modal"><div class="row spread"><div class="eyebrow">Player profile</div><button data-act="close">Close</button></div><h2>'+esc(p.name)+'</h2><p>'+esc(p.position)+' · Age '+p.age+' · OVR '+p.ovr+' · POT '+p.potential+'</p><h3>Playstyles and traits</h3>'+[...(p.playstyles||[]),...(p.traits||[])].map(t=>'<span class="pill">'+esc(t)+'</span>').join('')+'<h3 style="margin-top:15px">Attributes</h3><div class="attrs">'+Object.entries(p.attributes||{}).map(([k,v])=>'<div class="attr">'+esc(k.replace(/([A-Z])/g,' $1'))+' <b>'+v+'</b><div class="bar"><i style="width:'+v+'%"></i></div></div>').join('')+'</div><h3 style="margin-top:15px">Season evidence</h3><p class="muted">'+esc(JSON.stringify(p.observed||{}))+'</p><small>'+esc(p.source||'Scouting estimates')+'</small></section></div>';render()}
 function render(){let pages={'Overview':overview,'Squad':squadView,'Tactics':tactics,'Match':matchView,'League':leagueView,'Transfers':transfers,'Training':training,'Save & settings':settings};app.innerHTML=shell(pages[view]())}
-app.addEventListener('click',e=>{let b=e.target.closest('button');if(!b)return;let d=b.dataset;if(d.nav){view=d.nav;modal=null;message='';render();return}if(d.player){profile(d.player);return}if(d.buy){let list=squad(d.from),p=list.find(x=>x.id===d.buy);if(p&&fee(p)<=s.budget){s.budget=+(s.budget-fee(p)).toFixed(1);list.splice(list.indexOf(p),1);s.rosters[s.club].push(p);message=p.name+' signed.';save();render()}return}switch(d.act){case 'start':start();return;case 'advance':advance(15);return;case 'skip':advance(90);return;case 'finish':finish();return;case 'close':modal=null;break;case 'dismiss':message='';break;case 'save':save();message='Career saved.';break;case 'reset':if(!confirm('Restart this career? Export your save first if you want to keep it.'))return;fresh(s.club);view='Overview';message='Career restarted.';break;case 'export':{let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(s)],{type:'application/json'}));a.download='touchline-career.json';a.click();URL.revokeObjectURL(a.href);return}}render()});
-app.addEventListener('change',async e=>{let t=e.target;if(t.id==='clubSelect'){if(t.value!==s.club&&confirm('Start a new career at '+t.value+'?')){fresh(t.value);view='Overview';message='New career started.'}render();return}if(t.dataset.setting){s[t.dataset.setting]=t.value;if(t.dataset.setting==='shape')s.xi=selectXI(s.club,s.shape);save();render();return}if(t.dataset.slot!==undefined){let i=+t.dataset.slot,j=s.xi.indexOf(t.value);if(j>=0)s.xi[j]=s.xi[i];s.xi[i]=t.value;save();render();return}if(t.id==='import'&&t.files[0]){try{let v=JSON.parse(await t.files[0].text());if(v.version!==1||!byName(v.club)||!v.rosters||!v.table||!shapes[v.shape]||!Array.isArray(v.xi))throw Error();s=v;live=null;view='Overview';save();message='Career imported.'}catch(err){message='This save could not be imported.'}render()}});
+app.addEventListener('click',e=>{let b=e.target.closest('button');if(!b)return;let d=b.dataset;if(marketClick(d))return;if(d.nav){view=d.nav;modal=null;message='';render();return}if(d.player){profile(d.player);return}if(d.buy){let list=squad(d.from),p=list.find(x=>x.id===d.buy);if(p&&fee(p)<=s.budget){s.budget=+(s.budget-fee(p)).toFixed(1);list.splice(list.indexOf(p),1);s.rosters[s.club].push(p);message=p.name+' signed.';save();render()}return}switch(d.act){case 'start':start();return;case 'advance':advance(15);return;case 'skip':advance(90);return;case 'finish':finish();return;case 'close':modal=null;break;case 'dismiss':message='';break;case 'save':save();message='Career saved.';break;case 'reset':if(!confirm('Restart this career? Export your save first if you want to keep it.'))return;fresh(s.club);view='Overview';message='Career restarted.';break;case 'export':{let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(s)],{type:'application/json'}));a.download='touchline-career.json';a.click();URL.revokeObjectURL(a.href);return}}render()});
+app.addEventListener('change',async e=>{let t=e.target;if(t.id==='clubSelect'){if(t.value!==s.club&&confirm('Start a new career at '+t.value+'?')){fresh(t.value);view='Overview';message='New career started.'}render();return}if(t.dataset.setting){s[t.dataset.setting]=t.value;if(t.dataset.setting==='shape')s.xi=selectXI(s.club,s.shape);save();render();return}if(t.dataset.slot!==undefined){let i=+t.dataset.slot,j=s.xi.indexOf(t.value);if(j>=0)s.xi[j]=s.xi[i];s.xi[i]=t.value;save();render();return}if(t.id==='import'&&t.files[0]){try{let v=JSON.parse(await t.files[0].text());if(v.version!==1||!byName(v.club)||!v.rosters||!v.table||!shapes[v.shape]||!Array.isArray(v.xi))throw Error();s=v;if(!s.market){market.init(s,clubs,true);market.catchup(s,simulate)}live=null;view='Overview';save();message='Career imported.'}catch(err){message='This save could not be imported.'}render()}});
 app.addEventListener('input',e=>{if(e.target.id==='search'){filter=e.target.value;let caret=e.target.selectionStart;render();let el=document.getElementById('search');el.focus();el.setSelectionRange(caret,caret)}});
 render();
 })();
