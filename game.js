@@ -63,8 +63,9 @@ function quote(s,from,p,to){
  let importance=rank<3?1:rank<11?.55:.15;
  let contract=x.years<1.2?.65:x.years<2?.84:x.years>3?1.08:1;
  let rivalry=byCountry(from)===byCountry(to)?1.08:1;
- let price=round(Math.max(.3,x.value*(pol.premium+pol.star*importance)*contract*rivalry));
- let min=round(price*(seller.policy==='Protective'?.95:seller.policy==='Financially focused'?.88:.92));
+ let protection=rank===0?.18:rank<3?.12:rank<11?.045:0;
+ let price=round(Math.max(.3,x.value*(pol.premium+pol.star*importance+protection)*contract*rivalry));
+ let min=round(price*(rank<3?.98:seller.policy==='Protective'?.95:seller.policy==='Financially focused'?.88:.92));
  let reason=seller.policy==='Protective'&&importance>.5?'Key player under contract. The club wants strong compensation.':
  seller.policy==='Developer'&&p.age<=23?'The club wants a premium for a developing player.':
  x.years<1.2?'Short contract reduces the asking price.':seller.policy==='Financially focused'?'The club will consider a financially attractive offer.':'The club values the player’s squad importance and contract.';
@@ -110,27 +111,31 @@ function complete(s,from,to,p,fee,wage,role){
  addNews(s,p.name+' joined '+to+' from '+from+' for €'+fee.toFixed(1)+'m.');
  return {ok:true,text:p.name+' signed for €'+fee.toFixed(1)+'m.'};
 }
-function negotiate(s,from,p,to,fee,wage,role){
+function negotiate(s,from,p,to,fee,wage,role,preview=false){
  if(!windowOpen(s))return {ok:false,text:'The transfer window is closed.'};
  if(!player(s,from,p.id)||!available(s,from,p))return {ok:false,text:'The selling club cannot release this player.'};
  if(!Number.isFinite(fee)||!Number.isFinite(wage)||fee<0||wage<0||!roles.includes(role))return {ok:false,text:'Enter a valid fee, wage and squad role.'};
  if(!canAfford(s,to,p,fee,wage))return {ok:false,text:'Offer exceeds the transfer or wage budget.'};
  let q=quote(s,from,p,to);
- if(fee<q.min){
-  if(fee<q.min*.72)return {ok:false,text:'The club rejected the offer as too low.'};
-  return {ok:false,counter:true,fee:q.min,wage,text:'The club countered on the transfer fee.'};
+ let key=from+'|'+p.id+'|'+to,log=s.market.negotiations||(s.market.negotiations={});
+ let history=log[key],failed=history&&history.week===s.market.week?history.count:0;
+ function refuse(text){log[key]={week:s.market.week,count:failed+1};return {ok:false,text}}
+ let minimum=round(q.min*(1+Math.min(.04,failed*.01)));
+ if(fee<minimum){
+  if(fee<minimum*.72)return refuse('The club rejected the offer as far too low.');
+  return refuse('The club wants a higher transfer fee. '+q.reason);
  }
  if(wage<q.wage){
-  if(wage<q.wage*.75)return {ok:false,text:'The player rejected the wage offer.'};
-  return {ok:false,counter:true,fee,wage:q.wage,text:'The player requests a higher weekly wage.'};
+  return refuse(wage<q.wage*.75?'The player rejected the wage offer.':'The player wants a higher weekly wage.');
  }
  let score=interest(s,p,from,to,wage,role),rivals=active(s,p.id).filter(b=>b.to!==to).sort((a,b)=>b.score-a.score);
- if(score<42)return {ok:false,text:'The player is not interested in this move.'};
+ if(score<42)return refuse('The player is not interested in this move. Consider the squad role and wages.');
  if(rivals.length&&score<=rivals[0].score+1){
   let nextW=Math.ceil(wage+q.wage*(rivals[0].score+2-score)/20);
-  if(nextW>q.wage*2.3)return {ok:false,text:'The player prefers a rival club.'};
-  return {ok:false,counter:true,fee,wage:nextW,text:'The player prefers a rival offer. Improve the wage or squad role.'};
+  if(nextW>q.wage*2.3)return refuse('The player prefers a rival club.');
+  return refuse('The player prefers a rival offer. Improve the wage or squad role.');
  }
+ if(preview)return {ok:true,ready:true,text:'The club and player have accepted your terms.'};
  return complete(s,from,to,p,fee,wage,role);
 }
 function incoming(s){return s.market.bids.filter(b=>b.from===s.club&&b.status==='Open'&&b.expires>s.market.week)}
@@ -347,25 +352,32 @@ function transfers(){
   return head+'<div class="card"><h2>Touchline Cup</h2><p>'+(cup.champion?'Winners · '+esc(cup.champion):'Round '+(cup.round+1)+' · '+cup.remaining.length+' clubs in the main draw')+'</p><p class="muted">Cup wins increase club prestige.</p>'+cup.remaining.map(c=>'<span class="pill">'+esc(c)+'</span>').join('')+'</div>';
  }
  let pool=clubs.filter(c=>c.name!==s.club).flatMap(c=>squad(c.name).map(p=>({...p,from:c.name}))).filter(p=>!filter||(p.name+' '+p.from).toLowerCase().includes(filter.toLowerCase())).sort((a,b)=>state.players[b.id].value-state.players[a.id].value).slice(0,100);
- return head+'<input id="search" placeholder="Search player or club" value="'+esc(filter)+'"><div class="card scroll" style="margin-top:14px"><table><tr><th>Player</th><th>Club</th><th>OVR</th><th>Market value</th><th>Asking price</th><th>Interest</th><th></th></tr>'+
+ return head+'<input id="search" placeholder="Search player or club" value="'+esc(filter)+'"><div class="card scroll" style="margin-top:14px"><table><tr><th>Player</th><th>Club</th><th>OVR</th><th>Market value</th><th>Interest</th><th></th></tr>'+
  pool.map(p=>{
-  let x=state.players[p.id],q=market.quote(s,p.from,p,s.club),b=market.active(s,p.id).length;
-  return '<tr><td>'+esc(p.name)+'</td><td>'+esc(p.from)+'</td><td>'+p.ovr+'</td><td>'+money(x.value)+'</td><td>'+money(q.ask)+'</td><td>'+(b?b+' rival bid'+(b===1?'':'s'):'—')+'</td><td><button data-mkt="open" data-id="'+esc(p.id)+'" data-from="'+esc(p.from)+'" '+(!open?'disabled':'')+'>Negotiate</button></td></tr>';
- }).join('')+'</table></div><p class="muted">Values are starting estimates from Transfermarkt where available. Asking prices and wages are simulated.</p>';
+  let x=state.players[p.id],b=market.active(s,p.id).length;
+  return '<tr><td>'+esc(p.name)+'</td><td>'+esc(p.from)+'</td><td>'+p.ovr+'</td><td>'+money(x.value)+'</td><td>'+(b?b+' rival bid'+(b===1?'':'s'):'—')+'</td><td><button data-mkt="open" data-id="'+esc(p.id)+'" data-from="'+esc(p.from)+'" '+(!open?'disabled':'')+'>Negotiate</button></td></tr>';
+ }).join('')+'</table></div><p class="muted">Market values change during the season. Enter your own offer to begin negotiations.</p>';
 }
 function draftModal(){
  let d=marketDraft,p=market.player(s,d.from,d.id);if(!p){modal=null;return}
- let q=market.quote(s,d.from,p,s.club),x=s.market.players[p.id],b=market.active(s,p.id);
+ let x=s.market.players[p.id],b=market.active(s,p.id);
  modal='<div class="overlay"><section class="modal"><div class="row spread"><div class="eyebrow">Transfer negotiation</div><button data-mkt="close">Close</button></div>'+
  '<h2>'+esc(p.name)+'</h2><p>'+esc(d.from)+' · OVR '+p.ovr+' · '+money(x.value)+' market value</p>'+
- '<p><span class="pill">'+esc(q.profile)+'</span> '+esc(q.reason)+'</p><p>Asking price <b>'+money(q.ask)+'</b> · Wage request <b>€'+q.wage+'k/week</b> · Contract remaining '+x.years.toFixed(1)+' years</p>'+
+ '<p><span class="pill">'+esc(s.market.clubs[d.from].policy)+'</span> · Contract remaining '+x.years.toFixed(1)+' years</p>'+
  (x.source?'<p><a class="link" target="_blank" rel="noopener" href="'+esc(x.source)+'">Transfermarkt starting value</a> · '+money(x.initial)+'</p>':'<p class="muted">Starting value estimated by the game.</p>')+
- '<h3>Rival interest</h3>'+(b.length?b.map(v=>'<p class="pill">'+esc(v.to)+' · '+money(v.fee)+' · €'+v.wage+'k/week</p>').join(''):'<p class="muted">No competing bids currently known.</p>')+
- '<div class="grid"><label>Transfer fee (€m)<br><input id="mkt-fee" type="number" min="0" step=".1" value="'+d.fee+'"></label>'+
- '<label>Weekly wage (€k)<br><input id="mkt-wage" type="number" min="0" step="1" value="'+d.wage+'"></label>'+
+ '<h3>Rival interest</h3>'+(b.length?b.map(v=>'<p class="pill">'+esc(v.to)+' interested</p>').join(''):'<p class="muted">No competing bids currently known.</p>')+
+ '<div class="grid"><label>Transfer fee (€m)<br><input id="mkt-fee" type="number" min="0" step=".1" placeholder="Your offer" value="'+esc(d.fee)+'"></label>'+
+ '<label>Weekly wage (€k)<br><input id="mkt-wage" type="number" min="0" step="1" placeholder="Your offer" value="'+esc(d.wage)+'"></label>'+
  '<label>Squad role<br><select id="mkt-role">'+market.roles.map(r=>'<option '+(d.role===r?'selected':'')+'>'+r+'</option>').join('')+'</select></label></div>'+
- (d.reply?'<div class="notice">'+esc(d.reply)+(d.counter?'<br><button data-mkt="counter">Use counteroffer</button>':'')+'</div>':'')+
+ (d.reply?'<div class="notice">'+esc(d.reply)+'</div>':'')+
  '<button class="primary" data-mkt="submit">Submit offer</button></section></div>';
+}
+function signingScreen(p,d,signed=false){
+ modal='<div class="overlay"><section class="modal"><div class="eyebrow">'+(signed?'Transfer completed':'Final confirmation')+'</div>'+
+ '<h2>'+(signed?esc(p.name)+' signed':'Confirm signing')+'</h2><p>'+(signed?esc(p.name)+' has joined '+esc(s.club)+'.':'The club and player accepted your terms. Review them before completing the transfer.')+'</p>'+
+ '<div class="grid">'+[['Player',p.name],['From',d.from],['To',s.club],['Transfer fee',money(d.fee)],['Weekly wage','€'+d.wage+'k'],['Squad role',d.role]].map(([k,v])=>'<div class="card"><small>'+esc(k)+'</small><div><b>'+esc(v)+'</b></div></div>').join('')+'</div>'+
+ (signed?'<div class="row"><button class="primary" data-mkt="done">Back to transfers</button><button data-mkt="squad">View squad</button></div>':
+ '<div class="row"><button class="primary" data-mkt="confirm">Confirm signing</button><button data-mkt="edit">Edit offer</button></div>')+'</section></div>';
 }
 function marketClick(d){
  if(!d.mkt)return false;
@@ -379,19 +391,27 @@ function marketClick(d){
  if(d.mkt==='open'){
   let p=market.player(s,d.from,d.id);if(!p)return true;
   market.survey(s,d.from,p);let q=market.quote(s,d.from,p,s.club);
-  marketDraft={id:p.id,from:d.from,fee:q.ask,wage:q.wage,role:q.role};draftModal();save();render();return true;
+  marketDraft={id:p.id,from:d.from,fee:'',wage:'',role:q.role};draftModal();save();render();return true;
  }
  if(d.mkt==='close'){modal=null;marketDraft=null;render();return true}
- if(d.mkt==='counter'&&marketDraft?.counter){
-  Object.assign(marketDraft,marketDraft.counter);marketDraft.counter=null;marketDraft.reply='Counteroffer entered. Submit when ready.';draftModal();render();return true;
+ if(d.mkt==='edit'&&marketDraft){draftModal();render();return true}
+ if(d.mkt==='done'||d.mkt==='squad'){modal=null;marketDraft=null;if(d.mkt==='squad')view='Squad';render();return true}
+ if(d.mkt==='confirm'&&marketDraft){
+  let t=marketDraft,p=market.player(s,t.from,t.id);
+  if(!p){modal=null;marketDraft=null;message='The player has moved.';render();return true}
+  let result=market.negotiate(s,t.from,p,s.club,t.fee,t.wage,t.role);
+  if(result.ok){signingScreen(p,t,true);save();render();return true}
+  t.reply=result.text;draftModal();save();render();return true;
  }
  if(d.mkt==='submit'&&marketDraft){
   let t=marketDraft,p=market.player(s,t.from,t.id);
   if(!p){modal=null;message='The player has moved.';render();return true}
-  t.fee=Number(document.getElementById('mkt-fee').value);t.wage=Number(document.getElementById('mkt-wage').value);t.role=document.getElementById('mkt-role').value;
-  let result=market.negotiate(s,t.from,p,s.club,t.fee,t.wage,t.role);
-  if(result.ok){modal=null;marketDraft=null;message=result.text;save();render();return true}
-  t.reply=result.text;t.counter=result.counter?{fee:result.fee,wage:result.wage}:null;draftModal();save();render();return true;
+  let fee=document.getElementById('mkt-fee').value.trim(),wage=document.getElementById('mkt-wage').value.trim();
+  t.fee=fee;t.wage=wage;t.role=document.getElementById('mkt-role').value;
+  if(!fee||!wage){t.reply='Enter a transfer fee and weekly wage.';draftModal();render();return true}
+  let result=market.negotiate(s,t.from,p,s.club,Number(fee),Number(wage),t.role,true);
+  if(result.ok){t.fee=Number(fee);t.wage=Number(wage);signingScreen(p,t);save();render();return true}
+  t.reply=result.text;draftModal();save();render();return true;
  }
  if(d.mkt==='accept'||d.mkt==='decline'){
   let result=market.respond(s,+d.index,d.mkt==='accept');message=result.text;
