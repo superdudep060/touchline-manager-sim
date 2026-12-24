@@ -182,7 +182,17 @@ function afterRound(s,results){
   else if(injury)p.fitness=Math.min(100,(p.fitness||50)+2);
  }
  for(let a of wk){if(a.club===s.club){let st=s.seasonStats[a.id];if(st)st.awards=(st.awards||0)+1}}
- s.managerTrust=clamp(s.managerTrust+(results.some(r=>r.h===s.club||r.a===s.club)?(results.filter(r=>(r.h===s.club||r.a===s.club)&&((r.h===s.club?r.hg:r.ag)>(r.h===s.club?r.ag:r.hg))).length?1:-.4):0),20,99);
+ let trustDelta=results.some(r=>r.h===s.club||r.a===s.club)?(results.filter(r=>(r.h===s.club||r.a===s.club)&&((r.h===s.club?r.hg:r.ag)>(r.h===s.club?r.ag:r.hg))).length?1:-.4):0;
+ if(s.vision?.goal){let rank=Object.entries(s.table).sort((a,b)=>b[1].pts-a[1].pts||(b[1].gf-b[1].ga)-(a[1].gf-a[1].ga)).findIndex(([c])=>c===s.club)+1,userResults=results.filter(r=>r.h===s.club||r.a===s.club),goals=userResults.reduce((n,r)=>n+(r.h===s.club?r.hg:r.ag),0),youngPlayed=results.some(r=>(r.performances||[]).some(x=>x.club===s.club&&getPlayer(s,x.id)?.age<=21)),goal=s.vision.goal;
+  if(goal==='Win the league')trustDelta+=rank===1 ? .65 : rank<=3 ? .25 : rank>10 ? -.35 : 0;
+  else if(goal==='Qualify for Champions League')trustDelta+=rank<=4 ? .45 : rank>10 ? -.3 : 0;
+  else if(goal==='Develop academy players')trustDelta+=youngPlayed ? .55 : -.12;
+  else if(goal==='Improve club finances')trustDelta+=(s.market.clubs[s.club].budget>=80&&window.TouchlineMarket.payroll(s,s.club)<=s.market.clubs[s.club].wageLimit) ? .25 : -.15;
+  else if(goal==='Play attacking football')trustDelta+=goals>=2 ? .4 : goals===0 ? -.15 : 0;
+  let style=s.vision.style||'Balanced',devCfg=window.TouchlineDevelopment.config(s),aligned=(style==='High pressing'&&s.press==='High')||(style==='Possession football'&&devCfg.instructions.build==='Short')||(style==='Counterattacking'&&devCfg.instructions.transition==='Counter')||(style==='Low block'&&s.press==='Low'&&devCfg.instructions.line==='Deep');
+  if(aligned)trustDelta+=.2;
+ }
+ s.managerTrust=clamp(s.managerTrust+trustDelta,20,99);
  let month=Math.floor(s.calendar.total/28);
  if(month>s.awards.currentMonth){
   s.awards.currentMonth=month;
