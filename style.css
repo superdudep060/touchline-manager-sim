@@ -3,3 +3,7 @@
 .tactic-row select{max-width:100%}
 .gain{color:#a7f36b}.loss{color:#ffab8e}
 td select{max-width:200px}
+.office-note{padding:13px 0;border-top:1px solid #304056}
+.office-note p{margin:8px 0}
+.tactic-row{grid-template-columns:1fr}
+@media(max-width:760px){.office-note .row{align-items:flex-start}}

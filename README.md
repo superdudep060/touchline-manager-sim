@@ -1,6 +1,6 @@
 # Touchline Manager
 
-An independent, playable football management prototype. Choose one of 20 clubs, select a starting eleven and formation, set mentality, pressing and tempo, then play a 38-match exhibition season.
+An independent, playable football management prototype. Choose one of 20 clubs, select a starting eleven and player roles, set tactical instructions, manage the dressing room, and play recurring seasons in a cross-league exhibition competition.
 
 ## Play
 
@@ -10,10 +10,13 @@ Open index.html in a modern browser or visit the GitHub Pages deployment. No ins
 
 - Club identities and player profiles with overall, potential, individual attributes, playstyles and traits
 - Formation and starting-eleven selection
-- Match simulation with minute-by-minute chances and goals
-- League fixtures, results and standings
+- Automatic first and second-half match simulation, with pre-match, half-time and post-match talks
+- A dated season calendar, weekly fixtures, league standings and seasonal rollover
+- Team of the Week, Player of the Month, Ballon d’Or and awards for each playing position
+- Player conversations, playing-time promises, holidays, morale and contract ultimatums
+- Summer and winter transfer windows, club negotiation profiles and competing offers
 - Transfer market, budgets and player movement
-- Training focus and fitness recovery
+- Individual training plans, position retraining, fitness recovery and attribute trade-offs
 - Local career saves and portable exports
 
 ## Data and scope
