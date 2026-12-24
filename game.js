@@ -46,7 +46,8 @@ function init(s,clubs,existing=false){
  s.market=m;s.budget=m.clubs[s.club].budget;
  addNews(s,'Transfer department ready. Published market values are starting estimates for this career.');
 }
-function addNews(s,text){s.market.news.unshift({week:s.market.week,text});s.market.news=s.market.news.slice(0,100)}
+function addNews(s,text,meta={}){s.market.news.unshift({week:s.market.week,text,...meta});s.market.news=s.market.news.slice(0,100)}
+function transferNotice(s,text,type,p,meta={}){if(!s.inbox)return null;let n=window.TouchlineCareer.notice(s,text,type,p);Object.assign(n,meta);return n}
 function registerPlayer(s,p){
  let value=valueEstimate(p);
  s.market.players[p.id]={value,initial:value,source:null,kind:'Game estimate',wage:Math.round(5+value*1.6+Math.max(0,p.ovr-82)*2.5),years:4,form:6.7,apps:0,goals:0,assists:0,ambition:.75,loyalty:.5,role:'Prospect',lastMove:-100};
@@ -203,7 +204,8 @@ function advanceTalks(s){
     t.counterWage=Math.ceil(Math.max(target,pending.amount+target*.08));t.stage='wage';t.count=(t.count||0)+1;t.reply='The player is weighing a stronger rival offer. Improve the wage or squad role.';
   }else{t.wage=pending.amount;t.role=pending.role;t.years=pending.years||4;t.stage='ready';t.reply='The player accepted the wages, contract length and squad role. Review the completed terms before confirming.'}
   }
-  addNews(s,t.reply);
+   addNews(s,t.reply,{type:'negotiation',player:p?.name||'',club:t.from});
+   if(t.to===s.club&&!s.inbox.some(n=>n.status==='Open'&&n.negotiationKey===t.key))transferNotice(s,t.reply,'transfer-negotiation',p,{negotiationKey:t.key,from:t.from});
  }
 }
 function completeLoan(s,from,to,p,fee,wage,role,days=90){
@@ -228,6 +230,8 @@ function processLoans(s){
  }
 }
 function incoming(s){return s.market.bids.filter(b=>b.from===s.club&&b.status==='Open'&&b.expires>s.market.week)}
+function bidKey(b){return [b.player,b.to,b.expires,b.fee].join('|')}
+function notifyIncoming(s){for(let b of incoming(s)){let key=bidKey(b);if(s.inbox.some(n=>n.bidKey===key))continue;let p=player(s,b.from,b.player);if(p)transferNotice(s,b.to+' have made an offer of €'+b.fee.toFixed(1)+'m for '+p.name+'. They propose €'+b.wage+'k per week and the offer expires in '+(b.expires-s.market.week)+' matchdays.','transfer-bid',p,{bidKey:key,from:b.from})}}
 function respond(s,index,accept){
  let b=s.market.bids[index];if(!b||b.status!=='Open'||b.expires<=s.market.week||b.from!==s.club)return {ok:false,text:'This offer has expired.'};
  if(accept&&!windowOpen(s)){b.status='Expired';return {ok:false,text:'The transfer window has closed.'}}
@@ -313,9 +317,9 @@ function advance(s,clubs,results,getXI,simulate){
  }
  m.bids=m.bids.filter(b=>b.status==='Open'||b.expires>m.week-8).slice(-250);
  for(let k of Object.keys(m.scouted))if(+k.split(':').pop()<m.week-2)delete m.scouted[k];
- s.budget=m.clubs[s.club].budget;
+  s.budget=m.clubs[s.club].budget;notifyIncoming(s);
 }
-return {init,quote,negotiate,complete,advance,survey,active,incoming,respond,allocate,owner,player,payroll,windowOpen,policies,roles,demand,interest,catchup,nextSeason,registerPlayer,openTalk,talkFor,submitFee,submitWage,advanceTalks,completeLoan,processLoans};
+ return {init,quote,negotiate,complete,advance,survey,active,incoming,notifyIncoming,bidKey,respond,allocate,owner,player,payroll,windowOpen,policies,roles,demand,interest,catchup,nextSeason,registerPlayer,openTalk,talkFor,submitFee,submitWage,advanceTalks,completeLoan,processLoans};
 })();
 
 (function(){
@@ -367,6 +371,7 @@ if(!s.inbox.length&&s.day===0&&!(s.history||[]).length)career.notice(s,'Your new
 fixtures=schedule(s.calendar.year-2026);
 if(s.ratingRevision!==window.FOOTBALL_DB.ratingRevision){const updated=new Map(clubs.flatMap(c=>c.players).map(p=>[p.id,p]));for(const list of Object.values(s.rosters))for(const p of list){let n=updated.get(p.id);if(n){let fitness=p.fitness;Object.assign(p,JSON.parse(JSON.stringify(n)));p.fitness=fitness}}s.ratingRevision=window.FOOTBALL_DB.ratingRevision;save();}
 if(!s.market){market.init(s,clubs,true);market.catchup(s,simulate);save()}
+market.notifyIncoming(s);save();
 function find(c,id){return squad(c).find(p=>p.id===id)}
 function rating(c){let ids=c===s.club?s.xi:selectXI(c,'4-3-3');let ps=ids.map(id=>find(c,id)).filter(Boolean);return ps.length?ps.reduce((n,p)=>n+ovr(p)*(0.83+0.17*p.fitness/100),0)/ps.length:65}
 function league(){return Object.entries(s.table).sort((a,b)=>b[1].pts-a[1].pts||(b[1].gf-b[1].ga)-(a[1].gf-a[1].ga)||b[1].gf-a[1].gf||a[0].localeCompare(b[0]))}
@@ -596,22 +601,22 @@ function sectionPage(name){
 let marketDraft=null,marketTab='Market';
 function stateLoans(){return (s.market.loans||[]).filter(l=>l.status==='Active'&&(l.to===s.club||l.from===s.club))}
 function marketNav(){
- return '<div class="row" style="margin:14px 0">'+['Market','Offers','Loans','Club profiles','Transfer news','Cup'].map(t=>'<button data-mkt="tab" data-tab="'+esc(t)+'" class="'+(marketTab===t?'primary':'')+'">'+esc(t)+(t==='Offers'?' ('+market.incoming(s).length+')':t==='Loans'?' ('+(stateLoans().length)+')':'')+'</button>').join('')+'</div>';
+  return '<nav class="transfer-tabs" aria-label="Transfer centre sections">'+['Market','Offers','Loans','Club profiles','Transfer news','Cup'].map(t=>'<button data-mkt="tab" data-tab="'+esc(t)+'" class="transfer-tab '+(marketTab===t?'selected':'')+'" aria-pressed="'+(marketTab===t)+'">'+esc(t)+(t==='Offers'?' <b>'+market.incoming(s).length+'</b>':t==='Loans'?' <b>'+stateLoans().length+'</b>':'')+'</button>').join('')+'</nav>';
 }
 function transfers(){
  let state=s.market,me=state.clubs[s.club],open=market.windowOpen(s);
  let nextWindow=open?(s.calendar.day<42?career.date(s,42-s.calendar.day):career.date(s,203-s.calendar.day)):s.calendar.day<168?career.date(s,168-s.calendar.day):career.date(s,365-s.calendar.day);
- let head='<h1>Transfer centre</h1><div class="grid">'+[
+  let head='<section class="transfer-hero"><div><div class="eyebrow">Recruitment department · '+esc(career.date(s))+'</div><h1>Transfer centre</h1><p>'+(open?'Negotiations are open until '+esc(nextWindow)+'.':'The next window opens '+esc(nextWindow)+'.')+' Market values move with form, playing time and contracts.</p></div><div class="transfer-hero-actions"><span class="window-pill '+(open?'window-open':'window-closed')+'">'+(open?'Window open':'Window closed')+'</span><button data-mkt="budget">Adjust budgets</button><button data-nav="Manager office">Transfer inbox'+(market.incoming(s).length?' · '+market.incoming(s).length:'')+'</button></div></section><div class="grid transfer-metrics">'+[
   ['Transfer budget',money(me.budget)],['Weekly wages','€'+market.payroll(s,s.club)+'k / '+me.wageLimit+'k'],
   ['Club prestige',me.prestige.toFixed(1)+' / 100'],['Window',open?'Open':'Closed']
  ].map(([a,b])=>'<div class="card"><small>'+esc(a)+'</small><div class="number">'+esc(b)+'</div></div>').join('')+'</div>'+
- '<p class="muted">'+(open?'Negotiations are open until '+esc(nextWindow)+'.':'The next window opens '+esc(nextWindow)+'.')+' Summer and winter windows. Market values change with form and playing time.</p><button data-mkt="budget">Adjust budgets</button>'+marketNav();
+  marketNav();
  if(marketTab==='Offers'){
   let bids=market.incoming(s);
-  return head+'<section class="card"><h2>Offers for your players</h2>'+(bids.length?bids.map(b=>{
+   return head+'<section class="card transfer-section"><div class="transfer-section-head"><div><div class="eyebrow">Club approaches</div><h2>Offers for your players</h2></div><span class="pill">'+bids.length+' active</span></div>'+(bids.length?bids.map(b=>{
    let p=market.player(s,b.from,b.player),i=state.bids.indexOf(b);
-   return '<div class="card" style="margin:10px 0"><h3>'+esc(p?.name||'Player')+' · '+money(b.fee)+'</h3><p>'+esc(b.to)+' · €'+b.wage+'k/week · expires in '+(b.expires-state.week)+' matchdays</p><div class="row"><button class="primary" data-mkt="accept" data-index="'+i+'">Accept offer</button><button data-mkt="decline" data-index="'+i+'">Decline</button></div></div>';
-  }).join(''):'<p class="muted">No active offers for your players.</p>')+'</section>';
+    return '<article class="transfer-offer"><div class="offer-club"><div class="club-crest small-crest">'+esc(b.to.split(/\s+/).map(x=>x[0]).join('').slice(0,3))+'</div><div><small>APPROACH FROM</small><h3>'+esc(b.to)+'</h3><span class="muted">Expires in '+(b.expires-state.week)+' matchdays</span></div></div><div class="offer-player"><small>PLAYER</small><b>'+(p?'<button data-player="'+esc(p.id)+'">'+esc(p.name)+'</button>':'Player')+'</b><small>'+esc(p?.position||'Squad player')+' · OVR '+(p?.ovr??'—')+'</small></div><div class="offer-terms"><div><small>Fee</small><b>'+money(b.fee)+'</b></div><div><small>Weekly wage</small><b>€'+b.wage+'k</b></div></div><div class="row offer-actions"><button class="primary" data-mkt="accept" data-index="'+i+'">Accept</button><button data-mkt="decline" data-index="'+i+'">Reject</button></div></article>';
+   }).join(''):'<div class="transfer-empty"><span>↗</span><h3>No active approaches</h3><p>Offers for your players will appear here and in the Inbox.</p></div>')+'</section>';
  }
  if(marketTab==='Loans'){
   let loans=stateLoans();
@@ -622,14 +627,15 @@ function transfers(){
    Object.entries(state.clubs).sort((a,b)=>b[1].prestige-a[1].prestige).map(([c,x])=>'<tr><td>'+esc(c)+'</td><td>'+x.prestige.toFixed(1)+'</td><td>'+esc(x.policy)+'<br><small>'+esc(market.policies[x.policy].description)+'</small></td><td>'+x.trophies+'</td></tr>').join('')+'</table></div>';
  }
  if(marketTab==='Transfer news'){
-  return head+'<div class="card"><h2>Transfer news</h2>'+state.news.map(n=>'<p><small>Matchday '+n.week+'</small><br>'+esc(n.text)+'</p>').join('')+'</div>';
+   return head+'<section class="card transfer-section"><div class="transfer-section-head"><div><div class="eyebrow">Around the market</div><h2>Transfer news</h2></div><button data-nav="Manager office">Open Inbox feed</button></div>'+(state.news.length?state.news.map(n=>'<article class="transfer-news-item"><span class="news-mark">↗</span><div><small>Matchday '+n.week+(n.club?' · '+esc(n.club):'')+'</small><p>'+esc(n.text)+'</p></div></article>').join(''):'<div class="transfer-empty"><h3>No transfer updates yet</h3><p>Negotiation responses, offers and completed moves appear here.</p></div>')+'</section>';
  }
  if(marketTab==='Cup'){
   let cup=state.cup;
   return head+'<div class="card"><h2>Touchline Cup</h2><p>'+(cup.champion?'Winners · '+esc(cup.champion):'Round '+(cup.round+1)+' · '+cup.remaining.length+' clubs in the main draw')+'</p><p class="muted">Cup wins increase club prestige.</p>'+cup.remaining.map(c=>'<span class="pill">'+esc(c)+'</span>').join('')+'</div>';
  }
- let pool=clubs.filter(c=>c.name!==s.club).flatMap(c=>squad(c.name).map(p=>({...p,from:c.name}))).filter(p=>!filter||(p.name+' '+p.from).toLowerCase().includes(filter.toLowerCase())).sort((a,b)=>state.players[b.id].value-state.players[a.id].value).slice(0,100);
- return head+'<input id="search" placeholder="Search player or club" value="'+esc(filter)+'"><div class="card scroll" style="margin-top:14px"><table><tr><th>Player</th><th>Club</th><th>OVR</th><th>Market value</th><th>Interest</th><th></th></tr>'+
+  let pool=clubs.filter(c=>c.name!==s.club).flatMap(c=>squad(c.name).map(p=>({...p,from:c.name}))).filter(p=>!filter||(p.name+' '+p.from).toLowerCase().includes(filter.toLowerCase())).sort((a,b)=>state.players[b.id].value-state.players[a.id].value).slice(0,100),talks=Object.values(state.negotiations||{}).filter(t=>t.to===s.club&&!['signed','cancelled'].includes(t.stage));
+  let activeTalks=talks.length?'<section class="card transfer-section" style="margin-top:16px"><div class="transfer-section-head"><div><div class="eyebrow">Your active discussions</div><h2>Negotiations in progress</h2></div><span class="pill">'+talks.length+' open</span></div>'+talks.map(t=>{let p=market.player(s,t.from,t.player);return '<article class="active-talk"><div><b>'+(p?esc(p.name):'Player')+'</b><small>'+esc(t.from)+' · '+(t.type==='Loan'?'Loan':'Permanent')+' · '+esc(t.stage)+'</small></div><p>'+esc(t.reply||'You have started discussions.')+'</p><button class="primary" data-mkt="resume" data-from="'+esc(t.from)+'" data-id="'+esc(t.player)+'">Resume discussion</button></article>'}).join('')+'</section>':'';
+  return head+activeTalks+'<section class="transfer-section market-search"><div class="transfer-section-head"><div><div class="eyebrow">Recruitment targets</div><h2>Find your next signing</h2></div><span class="pill">'+pool.length+' shown</span></div><input id="search" placeholder="Search player or club" value="'+esc(filter)+'"></section><div class="card scroll transfer-market-table" style="margin-top:12px"><table><tr><th>Player</th><th>Club</th><th>OVR</th><th>Market value</th><th>Interest</th><th></th></tr>'+
  pool.map(p=>{
   let x=state.players[p.id],b=market.active(s,p.id).length;
   return '<tr><td>'+esc(p.name)+'</td><td>'+esc(p.from)+'</td><td>'+p.ovr+'</td><td>'+money(x.value)+'</td><td>'+(b?b+' rival bid'+(b===1?'':'s'):'—')+'</td><td><button data-mkt="open" data-type="Permanent" data-id="'+esc(p.id)+'" data-from="'+esc(p.from)+'" '+(!open?'disabled':'')+'>Permanent</button> <button data-mkt="open" data-type="Loan" data-id="'+esc(p.id)+'" data-from="'+esc(p.from)+'" '+(!open?'disabled':'')+'>Loan</button></td></tr>';
@@ -666,6 +672,11 @@ function marketClick(d){
   let result=market.allocate(s,Number(document.getElementById('mkt-allocation').value));modal=null;message=result.text;save();render();return true;
  }
  if(d.mkt==='tab'){marketTab=d.tab;modal=null;render();return true}
+  if(d.mkt==='resume'){
+   let p=market.player(s,d.from,d.id),t=market.talkFor(s,d.from,d.id,s.club);
+   if(!p||!t){message='This negotiation is no longer available.';render();return true}
+   marketDraft={id:p.id,from:d.from,type:t.type,fee:t.fee??'',wage:t.wage??'',role:t.role,years:t.years||4};draftModal();save();render();return true;
+  }
  if(d.mkt==='open'){
   let p=market.player(s,d.from,d.id);if(!p)return true;
   if(d.type==='Loan'&&!market.windowOpen(s)){message='The transfer window is closed.';render();return true}
@@ -680,7 +691,7 @@ function marketClick(d){
   if(!p){modal=null;marketDraft=null;message='The player has moved.';render();return true}
   if(t?.stage!=='ready'){message='Both the transfer fee and player contract must be agreed first.';draftModal();render();return true}
   let result=t.type==='Loan'?market.completeLoan(s,t.from,s.club,p,t.fee,t.wage,t.role,90):market.negotiate(s,t.from,p,s.club,t.fee,t.wage,t.role,false,t.years||4);
-  if(result.ok){t.stage='signed';t.reply='The deal is complete.';signingScreen(p,{...t,from:t.from},true);save();render();return true}
+  if(result.ok){t.stage='signed';t.reply='The deal is complete.';career.notice(s,p.name+' has joined '+s.club+'. Review the signing in the squad.', 'transfer-signed',p);signingScreen(p,{...t,from:t.from},true);save();render();return true}
   t.reply=result.text;draftModal();save();render();return true;
  }
  if(['submit-fee','submit-wage','one-day','wait','use-counter','use-wage-counter','terms'].includes(d.mkt)&&marketDraft){
@@ -715,8 +726,8 @@ function marketClick(d){
 
 
 function office(){
- let list=s.inbox.slice(),openCount=list.filter(n=>n.status==='Open').length,week=s.awards.week[0],years=s.awards.season||[];
- if(!selectedInboxId||!list.some(n=>n.id===selectedInboxId))selectedInboxId=list.find(n=>n.status==='Open')?.id||list[0]?.id||null;
+  let list=s.inbox.slice(),openCount=list.filter(n=>n.status==='Open').length,transferCount=list.filter(n=>n.status==='Open'&&['transfer-bid','transfer-negotiation','transfer-signed'].includes(n.type)).length,week=s.awards.week[0],years=s.awards.season||[];
+  if(!selectedInboxId||(officeTab!=='Transfer Window News'&&!list.some(n=>n.id===selectedInboxId)))selectedInboxId=list.find(n=>n.status==='Open')?.id||list[0]?.id||null;
  let selected=list.find(n=>n.id===selectedInboxId),weeklyPitch='';
  if(week){let lines=week.formation==='4-2-3-1'?[[0],[1,2,3,4],[5,6],[7,8,9],[10]]:week.formation==='3-4-3'?[[0],[1,2,3],[4,5,6,7],[8,9,10]]:week.formation==='4-4-2'?[[0],[1,2,3,4],[5,6,7,8],[9,10]]:[[0],[1,2,3,4],[5,6,7],[8,9,10]];let picked=new Set(),ordered=(shapes[week.formation]||shapes['4-3-3']).map(slot=>{let i=week.players.findIndex((p,j)=>!picked.has(j)&&p.slot===slot);if(i<0)i=week.players.findIndex((p,j)=>!picked.has(j)&&slot!=='GK'&&p.slot!=='GK');if(i>=0)picked.add(i);return week.players[i]});weeklyPitch='<div class="pitch weekly-pitch">'+lines.map(row=>'<div class="line">'+row.map(i=>ordered[i]?'<div class="playerdot">'+esc(ordered[i].name)+'<br><small>'+esc(ordered[i].slot)+' · '+ordered[i].rating.toFixed(1)+'</small></div>':'').join('')+'</div>').join('')+'</div>'}
  function replies(n){
@@ -727,17 +738,38 @@ function office(){
   if(n.type==='rival')return [['read','Check transfer news']];
   if(n.type==='injury'||n.type==='wonderkid'||n.type==='board'||n.type==='return'||n.type==='award')return [['read','Acknowledge']];
   if(n.type==='meeting')return [['support','Listen and support'],['decline','End the meeting']];
+   if(n.type==='transfer-bid')return [['accept','Accept offer'],['decline','Reject offer']];
+   if(n.type==='transfer-negotiation')return [['resume','Continue negotiations']];
+   if(n.type==='transfer-signed')return [['view-squad','View player in squad']];
+   if(n.type==='transfer-news')return [['read','Acknowledge']];
   return [['read','Dismiss']];
  }
  let tabs=['Inbox','Social Feed','News','Leagues in Focus','Around the World','Transfer Window News','Awards'];
- let tabbar='<div class="office-tabs">'+tabs.map(t=>'<button class="office-tab '+(officeTab===t?'selected':'')+'" data-office-tab="'+esc(t)+'">'+esc(t)+(t==='Inbox'&&openCount?' <b>'+openCount+'</b>':'')+'</button>').join('')+'</div>';
+  let tabbar='<div class="office-tabs">'+tabs.map(t=>'<button class="office-tab '+(officeTab===t?'selected':'')+'" data-office-tab="'+esc(t)+'">'+esc(t)+(t==='Inbox'&&openCount?' <b>'+openCount+'</b>':t==='Transfer Window News'&&transferCount?' <b>'+transferCount+'</b>':'')+'</button>').join('')+'</div>';
  if(officeTab==='Awards')return '<div class="office-head"><div><div class="eyebrow">Club communications</div><h1>News & Inbox</h1></div><span class="pill">'+openCount+' items need attention</span></div>'+tabbar+'<div class="split awards-view"><section class="card"><h2>Latest Team of the Week · '+esc(week?.formation||'—')+'</h2>'+(week?'<p class="muted">'+esc(week.date)+' · 11 players selected by performance and formation fit</p>'+weeklyPitch:'<p class="muted">The first selection arrives after matchday one.</p>')+'</section><section class="card"><h2>Player of the Month</h2>'+(s.awards.month.length?s.awards.month.slice(0,6).map(a=>'<article class="office-note"><b>'+esc(a.name)+'</b> · '+esc(a.club)+'<p class="muted">'+esc(a.date)+' · '+a.rating+' average across '+a.runs+' appearances</p></article>').join(''):'<p class="muted">The first award is decided after four matchweeks.</p>')+'</section></div><section class="card awards-history"><h2>Season honours</h2>'+(years.length?years.map(y=>'<article class="office-note"><h3>'+esc(y.season)+' · League champions '+esc(y.champion||'—')+'</h3>'+(y.ballon?'<p><b>Ballon d’Or · '+esc(y.ballon.name)+'</b> · '+esc(y.ballon.club)+' · '+y.ballon.rating+' average</p>':'')+(y.positions||[]).map(x=>'<span class="pill">'+esc(x.role)+' · '+esc(x.name)+' ('+esc(x.club)+')</span>').join('')+'</article>').join(''):'<p class="muted">Season awards will appear here.</p>')+'</section>';
- let feed=list.filter(n=>officeTab==='Inbox'||(officeTab==='Transfer Window News'?['rival','departure'].includes(n.type):officeTab==='News'?['award','board','wonderkid','injury','return'].includes(n.type):true));
+  let feed=list.filter(n=>officeTab==='Inbox'||(officeTab==='Transfer Window News'?['rival','departure','transfer-bid','transfer-negotiation','transfer-signed','transfer-news'].includes(n.type):officeTab==='News'?['award','board','wonderkid','injury','return'].includes(n.type):true));
+  if(officeTab==='Transfer Window News'){let marketItems=s.market.news.map((n,i)=>({id:'market-news-'+n.week+'-'+i,date:'Matchday '+n.week,name:n.player||'Transfer desk',text:n.text,status:'Read',type:'transfer-news',marketNews:true}));feed=[...feed,...marketItems]}
  let title=officeTab==='Inbox'?'All Items':officeTab==='Transfer Window News'?'Transfer and contract news':officeTab==='Leagues in Focus'?'League updates':officeTab==='Around the World'?'World football':officeTab;
- let active=feed.find(n=>n.id===selected?.id)||feed[0];
+  let active=feed.find(n=>n.id===selectedInboxId)||feed.find(n=>n.id===selected?.id)||feed[0];
  let itemList=feed.length?feed.map(n=>'<button class="inbox-item '+(active?.id===n.id?'chosen':'')+'" data-office-select="'+esc(n.id)+'"><span class="item-author">'+esc(n.name||'Club briefing')+'<time>'+esc(n.date)+'</time></span><b>'+esc(n.text.split(/[.!?]/)[0])+'</b><small>'+esc(n.status==='Open'?'Must respond':'Read')+' · '+esc(n.type.replace(/-/g,' '))+'</small></button>').join(''):'<div class="empty-state">Nothing to show yet.<br><small>Club updates and conversations appear here as your career develops.</small></div>';
- let detail=active?'<div class="inbox-detail"><div class="message-meta"><div class="sender-crest">'+esc((active.name||'CL').split(/\s+/).map(x=>x[0]).join('').slice(0,2))+'</div><div><small>'+esc(active.name||'Club briefing')+' · '+esc(active.date)+'</small><h2>'+esc(active.text.split(/[.!?]/)[0])+'</h2></div><span class="pill">'+esc(active.type.replace(/-/g,' '))+'</span></div><p class="message-body">'+esc(active.text)+'</p>'+(active.type==='holiday'?'<p class="muted">While away, the player will miss selection and recover extra fitness.</p>':'')+(active.type==='injury'&&active.player&&s.people.injury[active.player]?'<p class="message-fact">Expected recovery: '+Math.max(0,s.people.injury[active.player].until-s.calendar.total)+' days</p>':'')+(active.status==='Open'?'<div class="contract-panel"><h3>MANAGER RESPONSE</h3><div class="expectation-copy">Choose how to respond. Your decision can affect morale, squad harmony and future transfer interest.</div><div class="row response-actions">'+replies(active).map(([act,label])=>'<button class="'+(act==='promise'||act==='approve'||act==='agree'||act==='support'?'primary':'')+'" data-office-reply="'+act+'" data-note="'+esc(active.id)+'">'+label+'</button>').join('')+'</div></div>':'<div class="read-status">✓ This item has been read or resolved.</div>')+'</div>':'<div class="empty-state">Select a message to read its details.</div>';
+  let detail=active?'<div class="inbox-detail"><div class="message-meta"><div class="sender-crest">'+esc((active.name||'CL').split(/\s+/).map(x=>x[0]).join('').slice(0,2))+'</div><div><small>'+esc(active.name||'Club briefing')+' · '+esc(active.date)+'</small><h2>'+esc(active.text.split(/[.!?]/)[0])+'</h2></div><span class="pill">'+esc(active.type.replace(/-/g,' '))+'</span></div><p class="message-body">'+esc(active.text)+'</p>'+(active.type==='holiday'?'<p class="muted">While away, the player will miss selection and recover extra fitness.</p>':'')+(active.type==='injury'&&active.player&&s.people.injury[active.player]?'<p class="message-fact">Expected recovery: '+Math.max(0,s.people.injury[active.player].until-s.calendar.total)+' days</p>':'')+(active.status==='Open'?'<div class="contract-panel"><h3>'+(['transfer-bid','transfer-negotiation','transfer-signed'].includes(active.type)?'TRANSFER ACTION':'MANAGER RESPONSE')+'</h3><div class="expectation-copy">'+(active.type==='transfer-bid'?'Review the terms and respond to the club here.':active.type==='transfer-negotiation'?'Pick up your fee or contract discussion where it currently stands.':'Choose how to respond. Your decision can affect morale, squad harmony and future transfer interest.')+'</div><div class="row response-actions">'+replies(active).map(([act,label])=>'<button class="'+(['promise','approve','agree','support','accept','resume','view-squad'].includes(act)?'primary':'')+'" data-office-reply="'+act+'" data-note="'+esc(active.id)+'">'+label+'</button>').join('')+'</div></div>':'<div class="read-status">✓ This item has been read or resolved.</div>')+'</div>':'<div class="empty-state">Select a message to read its details.</div>';
  return '<div class="office-head"><div><div class="eyebrow">Club communications · '+esc(career.date(s))+'</div><h1>News & Inbox</h1></div><div class="manager-status"><span class="live-dot"></span> '+esc(s.club)+'<br><small>Manager trust '+Math.round(s.managerTrust)+' / 100</small></div></div>'+tabbar+'<section class="inbox-shell"><div class="inbox-list-head"><span>⌕ &nbsp;'+esc(title)+'</span><span>'+feed.length+' items⌄</span></div><div class="inbox-scroll">'+itemList+'</div>'+detail+'</section>';
+}
+function handleTransferInbox(n,action){
+ if(n.type==='transfer-bid'){
+  let bid=s.market.bids.find(b=>market.bidKey(b)===n.bidKey),index=bid?s.market.bids.indexOf(bid):-1;
+  if(index<0){n.status='Resolved';n.reply='This offer has expired or was withdrawn.';message=n.reply;return}
+  let result=market.respond(s,index,action==='accept');n.status='Resolved';n.reply=result.text;message=result.text;
+  if(action==='accept'&&result.ok){s.xi=selectXI(s.club,s.shape);let p=find(s.club,n.player);if(p)career.notice(s,p.name+' has joined '+s.club+' after the club accepted '+bid.to+'’s offer.','transfer-signed',p)}
+  return;
+ }
+ if(n.type==='transfer-negotiation'&&action==='resume'){
+  let t=market.talkFor(s,n.from,n.player,s.club),p=market.player(s,n.from,n.player);
+  if(!t||!p){n.status='Resolved';n.reply='This negotiation is no longer available.';message=n.reply;return}
+  n.status='Resolved';n.reply='Negotiation reopened.';marketDraft={id:p.id,from:n.from,type:t.type,fee:t.fee??'',wage:t.wage??'',role:t.role,years:t.years||4};marketTab='Market';view='Transfers';draftModal();message='Negotiation reopened from Inbox.';return;
+ }
+ if(n.type==='transfer-signed'&&action==='view-squad'){n.status='Resolved';view='Squad';let p=find(s.club,n.player);if(p)profile(p.id);message='Opened '+(p?.name||'the new signing')+' in your squad.';return}
+ n.status='Resolved';n.reply='Read';message='Transfer update marked as read.';
 }
 function training(){
  let d=dev.config(s),players=squad(s.club).slice().sort((a,b)=>b.ovr-a.ovr);
@@ -762,7 +794,7 @@ function render(){if(setupMode||!s.setupComplete){app.innerHTML=setupScreen();re
 app.addEventListener('submit',e=>{if(e.target.id!=='career-start')return;e.preventDefault();let form=new FormData(e.target),name=String(form.get('manager')||'').trim(),club=String(form.get('club')||clubs[0].name),mode=e.submitter?.value||'fresh';if(!name)return;stopMatchClock();setupMode=false;if(mode==='continue'&&hasSavedCareer){s.managerName=name;s.managerSetupDone=true;s.setupComplete=true;save();view='Overview';message='Welcome back, '+name+'. Your '+s.club+' career is ready.'}else{fresh(club,name);hasSavedCareer=true;view='Overview';message='Welcome, '+name+'. Your '+club+' career is ready.'}render()});
 app.addEventListener('click',e=>{let b=e.target.closest('button');if(!b||b.closest('#career-start'))return;let d=b.dataset;if(d.talk)registerDailyAction('Team talk',2);else if(d.officeReply)registerDailyAction('Player conversation',2);else if(d.buy)registerDailyAction('Transfer signing',3);else if(d.mkt){let cost={open:1,'submit-fee':2,'submit-wage':2,confirm:3,accept:2,decline:1,allocate:1,'use-counter':.25,'use-wage-counter':.25,terms:.25};registerDailyAction('Transfer business',cost[d.mkt]||0)}else if(d.act){let cost={start:1,sub:1,'best-team':1,'new-career':0,finish:0,'next-event':0,reset:0,save:0,export:0};registerDailyAction(d.act,cost[d.act]||0)}},true);
 app.addEventListener('change',e=>{let t=e.target;if(t.closest('#career-start'))return;if(t.dataset.vision)registerDailyAction('Club vision change',1);else if(t.dataset.matchFormation)registerDailyAction('Match formation change',.5);else if(t.dataset.setting||t.dataset.instruction||t.dataset.playerInstruction)registerDailyAction('Tactical instruction change',1);else if(t.dataset.roleSlot!==undefined||t.dataset.dutySlot!==undefined)registerDailyAction('Player role change',.5);else if(t.dataset.devPlan||t.dataset.devIntensity||t.dataset.devTarget||t.dataset.devDefault)registerDailyAction('Training plan adjustment',.25);else if(t.dataset.slot!==undefined)registerDailyAction('Starting XI change',.5);else if(t.dataset.matchSpeed)registerDailyAction('Match speed adjustment',.1)},true);
-app.addEventListener('click',e=>{let b=e.target.closest('button');if(!b||b.closest('#career-start'))return;let d=b.dataset;if(marketClick(d))return;if(d.officeTab){officeTab=d.officeTab;render();return}if(d.officeSelect){selectedInboxId=d.officeSelect;render();return}if(d.nav){view=d.nav;modal=null;message='';render();return}if(d.talk){matchTalk(d.talk,d.choice);return}if(d.officeReply){let n=s.inbox.find(x=>x.id===d.note);message=career.applyReply(s,n,d.officeReply);save();render();return}if(d.player){profile(d.player);return}if(d.buy){let list=squad(d.from),p=list.find(x=>x.id===d.buy);if(p&&fee(p)<=s.budget){s.budget=+(s.budget-fee(p)).toFixed(1);list.splice(list.indexOf(p),1);s.rosters[s.club].push(p);message=p.name+' signed.';save();render()}return}switch(d.act){case 'start':start();return;case 'next-event':advanceToCalendarEvent();render();return;case 'sub':useSubstitution();return;case 'finish':finish();return;case 'new-career':setupMode=true;render();return;case 'close':modal=null;break;case 'dismiss':message='';break;case 'save':save();message='Career saved.';break;case 'reset':if(!confirm('Restart this career? Export your save first if you want to keep it.'))return;stopMatchClock();hasSavedCareer=false;fresh(s.club);view='Overview';message='Enter your manager name and choose a club to begin.';render();break;case 'export':{let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(s)],{type:'application/json'}));a.download='touchline-career.json';a.click();URL.revokeObjectURL(a.href);return}}render()});
+app.addEventListener('click',e=>{let b=e.target.closest('button');if(!b||b.closest('#career-start'))return;let d=b.dataset;if(marketClick(d))return;if(d.officeTab){officeTab=d.officeTab;render();return}if(d.officeSelect){selectedInboxId=d.officeSelect;render();return}if(d.nav){view=d.nav;modal=null;message='';render();return}if(d.talk){matchTalk(d.talk,d.choice);return}if(d.officeReply){let n=s.inbox.find(x=>x.id===d.note);if(!n)return;if(n.type.startsWith('transfer-'))handleTransferInbox(n,d.officeReply);else message=career.applyReply(s,n,d.officeReply);save();render();return}if(d.player){profile(d.player);return}if(d.buy){let list=squad(d.from),p=list.find(x=>x.id===d.buy);if(p&&fee(p)<=s.budget){s.budget=+(s.budget-fee(p)).toFixed(1);list.splice(list.indexOf(p),1);s.rosters[s.club].push(p);message=p.name+' signed.';save();render()}return}switch(d.act){case 'start':start();return;case 'next-event':advanceToCalendarEvent();render();return;case 'sub':useSubstitution();return;case 'finish':finish();return;case 'new-career':setupMode=true;render();return;case 'close':modal=null;break;case 'dismiss':message='';break;case 'save':save();message='Career saved.';break;case 'reset':if(!confirm('Restart this career? Export your save first if you want to keep it.'))return;stopMatchClock();hasSavedCareer=false;fresh(s.club);view='Overview';message='Enter your manager name and choose a club to begin.';render();break;case 'export':{let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(s)],{type:'application/json'}));a.download='touchline-career.json';a.click();URL.revokeObjectURL(a.href);return}}render()});
 app.addEventListener('change',async e=>{let t=e.target;if(t.id==='clubSelect'){if(t.value!==s.club&&confirm('Start a new career at '+t.value+'?')){stopMatchClock();fresh(t.value);view='Overview';message='New career started.'}render();return}if(t.dataset.vision){if(!s.vision)s.vision={goal:'Qualify for Champions League',style:'Balanced'};s.vision[t.dataset.vision]=t.value;save();render();return}if(t.dataset.matchSpeed){s.matchSpeed=Number(t.value);if(live?.running)playMatchClock();save();render();return}if(t.dataset.matchFormation){changeLiveFormation(t.value);return}if(t.dataset.subOut){s.matchSubOut=t.value;return}if(t.dataset.subIn){s.matchSubIn=t.value;return}if(t.dataset.playerInstruction){let id=t.dataset.playerInstruction;dev.config(s).playerInstructions[id]=t.value;save();render();return}if(t.dataset.setting){s[t.dataset.setting]=t.value;if(t.dataset.setting==='shape'){dev.config(s).roles=[];s.xi=selectXI(s.club,s.shape);}save();render();return}if(t.dataset.instruction){dev.config(s).instructions[t.dataset.instruction]=t.value;save();render();return}if(t.dataset.roleSlot!==undefined||t.dataset.dutySlot!==undefined){let d=dev.config(s),i=+(t.dataset.roleSlot??t.dataset.dutySlot),slot=shapes[s.shape][i],r=dev.getRole(slot,d.roles[i]);d.roles[i]={name:t.dataset.roleSlot!==undefined?t.value:r.name,duty:t.dataset.dutySlot!==undefined?t.value:r.duty};save();render();return}if(t.dataset.devDefault){dev.config(s)[t.dataset.devDefault]=t.value;save();render();return}if(t.dataset.devPlan||t.dataset.devIntensity||t.dataset.devTarget){let id=t.dataset.devPlan||t.dataset.devIntensity||t.dataset.devTarget,p=find(s.club,id);if(!p)return;let r=dev.record(s,p);if(t.dataset.devPlan){r.plan=t.value}if(t.dataset.devIntensity){r.intensity=t.value}if(t.dataset.devTarget&&r.target!==t.value){r.target=t.value;r.progress=0}save();render();return}if(t.dataset.slot!==undefined){let i=+t.dataset.slot,j=s.xi.indexOf(t.value);if(j>=0&&j!==i){let old=s.xi[i];s.xi[i]=t.value;s.xi[j]=old}else if(j<0)s.xi[i]=t.value;if(s.xi[i]&&!availableForMatch(find(s.club,s.xi[i]))){message='That player is unavailable. They are recovering from an injury or on leave.';s.xi[i]=j>=0?s.xi[i]:undefined}else message='Starting XI updated.';save();render();return}if(t.id==='import'&&t.files[0]){try{let v=JSON.parse(await t.files[0].text());if(v.version!==1||!byName(v.club)||!v.rosters||!v.table||!shapes[v.shape]||!Array.isArray(v.xi))throw Error();stopMatchClock();s=v;career.init(s);fixtures=schedule(s.calendar.year-2026);if(!s.market){market.init(s,clubs,true);market.catchup(s,simulate)}s.xi=Array.isArray(s.xi)?s.xi:selectXI(s.club,s.shape);live=null;view='Overview';save();message='Career imported.'}catch(err){message='This save could not be imported.'}render()}});
 app.addEventListener('input',e=>{if(e.target.id==='search'){filter=e.target.value;let caret=e.target.selectionStart;render();let el=document.getElementById('search');el.focus();el.setSelectionRange(caret,caret)}});
 app.addEventListener('click',e=>{let b=e.target.closest('button');if(b?.dataset.act==='best-team'){s.xi=selectXI(s.club,s.shape);message='Best available XI selected using position fit, role skills, form and fitness.';save();render()}});
