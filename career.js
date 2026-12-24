@@ -17,6 +17,12 @@ function init(s){
  if(!s.inbox)s.inbox=[];
  if(!s.awards)s.awards={week:[],month:[],season:[],currentMonth:0};
  if(!s.seasonStats)s.seasonStats={};
+ for(let p of Object.values(s.seasonStats)){
+  if(!Number.isFinite(p.assists))p.assists=0;
+  if(!Number.isFinite(p.shots))p.shots=0;
+  if(!Number.isFinite(p.yellowCards))p.yellowCards=0;
+  if(!Number.isFinite(p.minutes))p.minutes=0;
+ }
  if(!s.recentRatings)s.recentRatings=[];
  if(!Number.isFinite(s.managerTrust))s.managerTrust=68;
  return s;
@@ -155,7 +161,8 @@ function afterRound(s,results){
  for(let r of results)for(let perf of r.performances||[]){
   s.recentRatings.push({...perf,date:s.calendar.total+7});
   let state=s.seasonStats[perf.id]||(s.seasonStats[perf.id]={apps:0,goals:0,totalRating:0,awards:0});
-  state.apps++;state.goals+=perf.goals;state.totalRating+=perf.rating;
+  state.apps++;state.goals+=perf.goals||0;state.assists=(state.assists||0)+(perf.assists||0);state.shots=(state.shots||0)+(perf.shots||0);state.yellowCards=(state.yellowCards||0)+(perf.yellowCards||0);state.minutes=(state.minutes||0)+(perf.minutes||90);state.totalRating+=perf.rating;
+  state.lastMatch={date:date(s),rating:perf.rating,goals:perf.goals||0,assists:perf.assists||0,shots:perf.shots||0,yellowCards:perf.yellowCards||0,minutes:perf.minutes||90};
   if(perf.club===s.club&&perf.role&&perf.role!=='GK'){
    let p=getPlayer(s,perf.id);
    if(p&&!window.TouchlineDevelopment.positions(p).has(perf.role)){
