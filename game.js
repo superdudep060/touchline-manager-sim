@@ -21,9 +21,9 @@ const roleWeight={'Star':1.17,'Important':1.08,'Rotation':1,'Prospect':.94};
 const roles=Object.keys(roleWeight);
 const valueEstimate=p=>round(Math.max(.2,15*Math.exp((p.ovr-78)/7.4)*(p.age<=23?1.2:p.age>=32?.45:p.age>=29?.75:1)));
 function init(s,clubs,existing=false){
- if(s.market?.version===1)return;
+ if(s.market?.version===1){if(!s.market.negotiations)s.market.negotiations={};if(!s.market.loans)s.market.loans=[];return}
  let oldBudget=s.budget??80;
- let m={version:1,week:existing?s.day:0,clubs:{},players:{},bids:[],news:[],scouted:{},cup:null};
+ let m={version:1,week:existing?s.day:0,clubs:{},players:{},bids:[],news:[],scouted:{},negotiations:{},loans:[],cup:null};
  for(let c of clubs){
   let [prestige,budget,policy]=clubData[c.name]||[75,40,'Market trader'];
   let cash=c.name===s.club&&existing?Math.max(0,budget+oldBudget-80):budget;
@@ -47,6 +47,11 @@ function init(s,clubs,existing=false){
  addNews(s,'Transfer department ready. Published market values are starting estimates for this career.');
 }
 function addNews(s,text){s.market.news.unshift({week:s.market.week,text});s.market.news=s.market.news.slice(0,100)}
+function registerPlayer(s,p){
+ let value=valueEstimate(p);
+ s.market.players[p.id]={value,initial:value,source:null,kind:'Game estimate',wage:Math.round(5+value*1.6+Math.max(0,p.ovr-82)*2.5),years:4,form:6.7,apps:0,goals:0,assists:0,ambition:.75,loyalty:.5,role:'Prospect',lastMove:-100};
+ return s.market.players[p.id];
+}
 function owner(s,id){return Object.keys(s.rosters).find(c=>s.rosters[c].some(p=>p.id===id))}
 function player(s,c,id){return s.rosters[c]?.find(p=>p.id===id)}
 function payroll(s,c){return s.rosters[c].reduce((n,p)=>n+(s.market.players[p.id]?.wage||0),0)}
@@ -78,7 +83,7 @@ function interest(s,p,from,to,wage,role){
  let x=s.market.players[p.id],dest=s.market.clubs[to],origin=s.market.clubs[from],wanted=expectedRole(s,to,p);
  let rw={'Star':4,'Important':2,'Rotation':-1,'Prospect':p.age<=21?1:-5};
  let shortfall=roleWeight[role]<roleWeight[wanted]-.06?-5:roleWeight[role]>roleWeight[wanted]+.08?-7:0;
- return 50+(dest.prestige-origin.prestige)*x.ambition*.70+(wage/demand(s,p)-1)*20+(rw[role]||0)+shortfall-x.loyalty*3;
+ return 50+(dest.prestige-origin.prestige)*x.ambition*.70+(wage/demand(s,p)-1)*20+(rw[role]||0)+shortfall-x.loyalty*3+(x.wantsMove?9:0);
 }
 function available(s,from,p){
  let squad=s.rosters[from],last=s.market.players[p.id].lastMove;
@@ -100,18 +105,18 @@ function survey(s,from,p){
  let count=rand(k+'count')<.35?0:rand(k+'count')<.80?1:2;
  for(let b of options.slice(0,count))m.bids.push({player:p.id,from,to:b.c,fee:b.fee,wage:b.wage,role:b.role,score:b.score,status:'Open',expires:m.week+2});
 }
-function complete(s,from,to,p,fee,wage,role){
+function complete(s,from,to,p,fee,wage,role,contractYears=4){
  if(!player(s,from,p.id)||from===to||!available(s,from,p)||!canAfford(s,to,p,fee,wage))return {ok:false,text:'The deal is no longer affordable or the squad cannot release this player.'};
  let m=s.market,x=m.players[p.id];
  s.rosters[from].splice(s.rosters[from].findIndex(q=>q.id===p.id),1);s.rosters[to].push(p);
  m.clubs[to].budget=round(m.clubs[to].budget-fee);m.clubs[from].budget=round(m.clubs[from].budget+fee);
- x.wage=wage;x.years=4;x.role=role;x.lastMove=m.week;x.form=6.7;
+ x.wage=wage;x.years=contractYears;x.role=role;x.lastMove=m.week;x.form=6.7;
  for(let b of active(s,p.id))b.status=b.to===to?'Accepted':'Closed';
  s.budget=m.clubs[s.club].budget;
  addNews(s,p.name+' joined '+to+' from '+from+' for €'+fee.toFixed(1)+'m.');
  return {ok:true,text:p.name+' signed for €'+fee.toFixed(1)+'m.'};
 }
-function negotiate(s,from,p,to,fee,wage,role,preview=false){
+function negotiate(s,from,p,to,fee,wage,role,preview=false,contractYears=4){
  if(!windowOpen(s))return {ok:false,text:'The transfer window is closed.'};
  if(!player(s,from,p.id)||!available(s,from,p))return {ok:false,text:'The selling club cannot release this player.'};
  if(!Number.isFinite(fee)||!Number.isFinite(wage)||fee<0||wage<0||!roles.includes(role))return {ok:false,text:'Enter a valid fee, wage and squad role.'};
@@ -136,7 +141,91 @@ function negotiate(s,from,p,to,fee,wage,role,preview=false){
   return refuse('The player prefers a rival offer. Improve the wage or squad role.');
  }
  if(preview)return {ok:true,ready:true,text:'The club and player have accepted your terms.'};
- return complete(s,from,to,p,fee,wage,role);
+ return complete(s,from,to,p,fee,wage,role,contractYears);
+}
+function talkKey(from,p,to){return from+'|'+p.id+'|'+to}
+function responseDays(s,from,p,stage,role){
+ let profile=stage==='fee'?(s.market.clubs[from]?.policy||'Market trader'):null,base=stage==='fee'?({'Protective':3,'Developer':2,'Market trader':2,'Financially focused':1}[profile]||2):1+Math.floor((s.market.players[p.id]?.ambition||.5)*2);
+ let top=s.rosters[from].slice().sort((a,b)=>b.ovr-a.ovr).findIndex(x=>x.id===p.id);
+ if(top===0)base+=2;else if(top<3)base++;
+ if(stage==='fee'&&s.market.players[p.id].years>3)base++;
+ if(stage==='wage'&&s.market.players[p.id].loyalty>.78)base++;
+ if(stage==='wage'&&role==='Star')base=Math.max(1,base-1);
+ return Math.max(1,Math.min(7,base));
+}
+function openTalk(s,from,p,to,type='Permanent'){
+ if(!s.market.negotiations)s.market.negotiations={};
+ let key=talkKey(from,p,to),talk=s.market.negotiations[key];
+ if(!talk||!talk.from||['signed','cancelled'].includes(talk.stage))talk=s.market.negotiations[key]={key,week:s.market.week,count:0,from,to,player:p.id,type,stage:'fee',role:expectedRole(s,to,p),fee:null,wage:null,pending:null,reply:''};
+ return talk;
+}
+function talkFor(s,from,id,to){return s.market.negotiations[talkKey(from,{id},to)]}
+function submitFee(s,from,p,to,amount,type='Permanent'){
+ if(!windowOpen(s))return {ok:false,text:'The transfer window is closed.'};
+ if(!Number.isFinite(amount)||amount<0)return {ok:false,text:'Enter a valid transfer fee.'};
+ let t=openTalk(s,from,p,to,type);
+ if(t.pending)return {ok:false,text:'The other club has not responded yet.'};
+ if(t.stage!=='fee')return {ok:false,text:'The club fee stage is already complete.'};
+ let days=responseDays(s,from,p,'fee',t.role);
+ t.pending={stage:'fee',amount,readyAt:s.calendar.total+days};t.reply='Your '+(type==='Loan'?'loan offer':'transfer fee offer')+' is with the club. Their response is expected in '+days+' days.';
+ return {ok:true,days,text:t.reply};
+}
+function submitWage(s,from,p,to,amount,role,years=4){
+ if(!windowOpen(s))return {ok:false,text:'The transfer window is closed.'};
+ if(!Number.isFinite(amount)||amount<0||!roles.includes(role)||!Number.isFinite(years)||years<1||years>5)return {ok:false,text:'Enter a valid wage, contract length and squad role.'};
+ let t=openTalk(s,from,p,to);
+ if(t.pending)return {ok:false,text:'The player has not responded yet.'};
+ if(t.stage!=='wage')return {ok:false,text:'The transfer fee still needs to be agreed.'};
+ let days=responseDays(s,from,p,'wage',role);
+ t.pending={stage:'wage',amount,role,years,readyAt:s.calendar.total+days};t.reply='Your wage, contract length and playing role offer is with the player. Expect a response in '+days+' days.';
+ return {ok:true,days,text:t.reply};
+}
+function advanceTalks(s){
+ for(let t of Object.values(s.market.negotiations||{})){
+  let pending=t?.pending;if(!pending||pending.readyAt>s.calendar.total)continue;
+  let p=player(s,t.from,t.player);
+  if(!p||!windowOpen(s)){t.stage='cancelled';t.pending=null;t.reply='The transfer window closed before the talks finished.';continue}
+  let q=quote(s,t.from,p,t.to);t.pending=null;
+  if(pending.stage==='fee'){
+   let min=t.type==='Loan'?Math.max(.2,round(q.min*.16)):q.min*(1+Math.min(.06,(t.count||0)*.015));
+   if(pending.amount>=min){t.fee=pending.amount;t.stage='wage';t.reply='The club accepted your '+(t.type==='Loan'?'loan fee':'transfer fee')+'. Now negotiate the player’s wages and squad role.'}
+   else if(pending.amount>=min*.62){t.counterFee=round(min*(1.04+Math.min(.12,(t.count||0)*.02)));t.stage='fee';t.count=(t.count||0)+1;t.reply='The club rejected your offer and made a counteroffer. You can edit the next offer yourself.'}
+   else{t.stage='fee';t.count=(t.count||0)+1;t.reply='The club rejected the offer as too low. It may take longer to consider your next approach.'}
+  }else{
+   let score=interest(s,p,t.from,t.to,pending.amount,pending.role);
+   let target=q.wage*(s.market.players[p.id].wantsMove?.9:1);
+   let rivals=active(s,p.id).filter(b=>b.to===t.to?false:true);
+   if(!canAfford(s,t.to,p,t.type==='Loan'?t.fee:t.fee,pending.amount)){
+    t.stage='wage';t.reply='That wage offer exceeds your current wage budget. Rework the offer or budget.';
+   }else if(pending.amount<target){
+    t.counterWage=Math.ceil(target*1.04);t.stage='wage';t.count=(t.count||0)+1;t.reply='The player turned down the wage offer and requested improved terms.';
+   }else if(score<42||rivals.length&&score<=rivals.sort((a,b)=>b.score-a.score)[0].score+1){
+    t.counterWage=Math.ceil(Math.max(target,pending.amount+target*.08));t.stage='wage';t.count=(t.count||0)+1;t.reply='The player is weighing a stronger rival offer. Improve the wage or squad role.';
+  }else{t.wage=pending.amount;t.role=pending.role;t.years=pending.years||4;t.stage='ready';t.reply='The player accepted the wages, contract length and squad role. Review the completed terms before confirming.'}
+  }
+  addNews(s,t.reply);
+ }
+}
+function completeLoan(s,from,to,p,fee,wage,role,days=90){
+ if(!player(s,from,p.id)||from===to||!available(s,from,p)||!canAfford(s,to,p,fee,wage))return {ok:false,text:'The loan is no longer affordable or the player cannot move.'};
+ let m=s.market,x=m.players[p.id],originalWage=x.wage,originalRole=x.role;
+ s.rosters[from].splice(s.rosters[from].findIndex(q=>q.id===p.id),1);s.rosters[to].push(p);
+ m.clubs[to].budget=round(m.clubs[to].budget-fee);m.clubs[from].budget=round(m.clubs[from].budget+fee);
+ x.wage=wage;x.role=role;x.lastMove=m.week;x.form=6.7;
+ let loan={id:'loan-'+p.id+'-'+m.week,player:p.id,name:p.name,from,to,fee,wage,originalWage,originalRole,start:s.calendar.total,end:s.calendar.total+days,status:'Active'};
+ m.loans.push(loan);s.budget=m.clubs[s.club].budget;
+ addNews(s,p.name+' joined '+to+' on loan from '+from+'.');
+ return {ok:true,text:p.name+' joined on loan for '+days+' days.'};
+}
+function processLoans(s){
+ for(let l of s.market.loans||[])if(l.status==='Active'&&l.end<=s.calendar.total){
+  let p=player(s,l.to,l.player);
+  if(!p){l.status='Ended';continue}
+  if(s.rosters[l.from].length>=34){l.end=s.calendar.total+7;continue}
+  s.rosters[l.to].splice(s.rosters[l.to].findIndex(x=>x.id===p.id),1);s.rosters[l.from].push(p);
+  let x=s.market.players[p.id];x.wage=l.originalWage;x.role=l.originalRole;x.lastMove=s.market.week;l.status='Returned';l.returned=s.calendar.total;
+  addNews(s,p.name+' returned to '+l.from+' after the loan.');
+ }
 }
 function incoming(s){return s.market.bids.filter(b=>b.from===s.club&&b.status==='Open'&&b.expires>s.market.week)}
 function respond(s,index,accept){
@@ -226,7 +315,7 @@ function advance(s,clubs,results,getXI,simulate){
  for(let k of Object.keys(m.scouted))if(+k.split(':').pop()<m.week-2)delete m.scouted[k];
  s.budget=m.clubs[s.club].budget;
 }
-return {init,quote,negotiate,complete,advance,survey,active,incoming,respond,allocate,owner,player,payroll,windowOpen,policies,roles,demand,interest,catchup,nextSeason};
+return {init,quote,negotiate,complete,advance,survey,active,incoming,respond,allocate,owner,player,payroll,windowOpen,policies,roles,demand,interest,catchup,nextSeason,registerPlayer,openTalk,talkFor,submitFee,submitWage,advanceTalks,completeLoan,processLoans};
 })();
 
 (function(){
@@ -244,10 +333,24 @@ const ovr=p=>p.ovr;
 const shapes={'4-3-3':['GK','FB','CB','CB','FB','DM','CM','CM','W','ST','W'],'4-2-3-1':['GK','FB','CB','CB','FB','DM','CM','W','AM','W','ST'],'3-4-3':['GK','CB','CB','CB','FB','CM','CM','FB','W','ST','W'],'4-4-2':['GK','FB','CB','CB','FB','W','CM','CM','W','ST','ST']};
 let s=null,view='Overview',modal=null,live=null,filter='',message='';
 function squad(c){return s.rosters[c]||[]}
-function availableForMatch(p){return !s?.people?.holiday||(s.people.holiday[p.id]??0)<=(s.calendar?.total??0)}
-function selectXI(c,shape){let available=squad(c).filter(availableForMatch);if(available.length<11)available=squad(c);available=available.slice().sort((a,b)=>ovr(b)-ovr(a));const used=new Set();return shapes[shape].map(r=>{let p=available.find(x=>!used.has(x.id)&&pos(x)===r)||available.find(x=>!used.has(x.id)&&((r==='GK')===(pos(x)==='GK')));if(p)used.add(p.id);return p?.id}).filter(Boolean)}
+function availableForMatch(p){let total=s.calendar?.total??0,holiday=s.people?.holiday?.[p.id]||0,injury=s.people?.injury?.[p.id]?.until||0;return holiday<=total&&injury<=total}
+function selectXI(c,shape,pool=null){
+ let available=(pool||squad(c)).filter(availableForMatch);
+ let used=new Set();
+ return shapes[shape].map((slot,index)=>{
+  let pool=available.filter(p=>!used.has(p.id)&&(slot==='GK')===dev.positions(p).has('GK'));
+  if(!pool.length&&slot!=='GK')pool=available.filter(p=>!used.has(p.id)&&!dev.positions(p).has('GK'));
+  pool.sort((a,b)=>{
+   let role=dev.config(s).roles[index]||dev.defaultRole(slot);
+   let quality=p=>{let learned=s.people.familiarity?.[p.id]?.[slot]||0,form=(s.market?.players[p.id]?.form??6.7)+(career.mood(s,p.id)-68)*.035;
+    return dev.playerRole(p,slot,role,form,learned).quality*.58+p.ovr*.32+(p.fitness??80)*.1};
+   return quality(b)-quality(a);
+  });
+  let p=pool[0];if(p)used.add(p.id);return p?.id;
+ }).filter(Boolean);
+}
 function schedule(seed=0){let a=clubs.map(c=>c.name),rounds=[];if(a.length%2)a.push(null);let shift=(Math.max(0,seed)*3)%a.length;a=a.slice(shift).concat(a.slice(0,shift));for(let r=0;r<a.length-1;r++){let pairs=[];for(let i=0;i<a.length/2;i++){let h=a[i],v=a[a.length-1-i];if(h&&v)pairs.push((r+i+seed)%2?[v,h]:[h,v])}rounds.push(pairs);a.splice(1,0,a.pop())}return rounds.concat(rounds.map(r=>r.map(([h,a])=>[a,h])))}
-let fixtures=schedule();
+let fixtures=schedule(),matchTimer=null;
 function fresh(name){s={version:1,club:name,day:0,rosters:Object.fromEntries(clubs.map(c=>[c.name,c.players.map(p=>({...p,fitness:100}))])),table:Object.fromEntries(clubs.map(c=>[c.name,{p:0,w:0,d:0,l:0,gf:0,ga:0,pts:0}])),shape:'4-3-3',mentality:'Balanced',press:'Standard',tempo:'Standard',training:'Balanced',budget:80,history:[],xi:[]};career.init(s);fixtures=schedule(s.calendar.year-2026);s.xi=selectXI(name,s.shape);live=null;market.init(s,clubs);save()}
 function save(){try{localStorage.setItem(key,JSON.stringify(s))}catch(e){message='Browser storage is unavailable.'}}
 try{let saved=JSON.parse(localStorage.getItem(key));if(saved?.version===1&&byName(saved.club)&&saved.rosters&&saved.table)s=saved}catch(e){}
@@ -265,12 +368,15 @@ function next(){return fixtures[s.day]?.find(pair=>pair.includes(s.club))}
 function simulate(h,a,managed=false,options={}){
  let events=options.prior?.events?.slice()||[],hg=options.prior?.hg||0,ag=options.prior?.ag||0,config=dev.config(s);
  const sides=[h,a].map(c=>{
-  let own=c===s.club,shape=own?s.shape:'4-3-3',ids=own?s.xi:selectXI(c,shape),slots=shapes[shape].slice();
+  let own=c===s.club,shape=own?s.shape:'4-3-3',previous=options.prior?.lineups?.find(x=>x.club===c),ids=previous?.players||(own?s.xi:selectXI(c,shape)),slots=previous?.slots||shapes[shape].slice();
   let players=ids.map(id=>find(c,id)).filter(Boolean);
-  return {c,own,players,participants:players.slice(),participantSlots:new Map(players.map((p,i)=>[p.id,slots[i]])),slots,choices:own?config.roles.slice():[],bench:squad(c).filter(p=>!ids.includes(p.id)&&availableForMatch(p)).sort((x,y)=>y.ovr-x.ovr),cards:new Set(),shots:options.prior?.shots?.[h===c?0:1]||0};
+  let participants=previous?.participants?.map(x=>find(c,x.id)).filter(Boolean)||players.slice();
+  let participantSlots=new Map(previous?.participants?.map(x=>[x.id,x.slot])||players.map((p,i)=>[p.id,slots[i]]));
+  let bench=previous?.bench?.map(id=>find(c,id)).filter(Boolean)||squad(c).filter(p=>!ids.includes(p.id)&&availableForMatch(p)).sort((x,y)=>y.ovr-x.ovr);
+  return {c,own,players,participants,participantSlots,slots,choices:previous?.choices||(own?config.roles.slice():[]),bench,cards:new Set(),shots:options.prior?.shots?.[h===c?0:1]||0};
  });
  const form=p=>(s.market?.players[p.id]?.form??6.7)+(career.mood(s,p.id)-68)*.035;
- function assess(side){side.metrics=dev.team(side.players,side.slots,side.choices,form,side.own?config.instructions:{})}
+ function assess(side){side.metrics=dev.team(side.players,side.slots,side.choices,form,side.own?{...config.instructions,players:config.playerInstructions}:{},(p,slot)=>s.people.familiarity?.[p.id]?.[slot]||0)}
  sides.forEach(assess);
  function sub(side,m){
   let i=side.players.findIndex((p,j)=>side.slots[j]!=='GK'&&p.age>=28);
@@ -283,7 +389,7 @@ function simulate(h,a,managed=false,options={}){
   events.push({m,kind:'Substitution',text:side.c+': '+p.name+' replaces '+old.name});
  }
  for(let m=options.from||1;m<=(options.to||90);m++){
-  if(m===61||m===76)for(let side of sides)sub(side,m);
+  if(m===61||m===76)for(let side of sides)if(!side.own)sub(side,m);
   for(let i=0;i<2;i++){
    let side=sides[i],other=sides[1-i],user=side.own,opponentUser=other.own;
    let attack=side.metrics.attack,defence=other.metrics.defence;
@@ -301,7 +407,7 @@ function simulate(h,a,managed=false,options={}){
    if(Math.random()<.009){let out=side.players.filter((p,j)=>side.slots[j]!=='GK'),p=out[Math.floor(Math.random()*out.length)];if(p&&!side.cards.has(p.id)){side.cards.add(p.id);events.push({m,kind:'Yellow card',text:p.name+' is booked.'})}}
   }
  }
- let result={h,a,hg,ag,events,shots:sides.map(x=>x.shots)};
+ let result={h,a,hg,ag,events,shots:sides.map(x=>x.shots),lineups:sides.map(x=>({club:x.c,players:x.players.map(p=>p.id),slots:x.slots.slice(),participants:x.participants.map(p=>({id:p.id,slot:x.participantSlots.get(p.id)})),bench:x.bench.map(p=>p.id),choices:x.choices.slice()}))};
  if((options.to||90)>=90){
   result.performances=sides.flatMap(side=>side.participants.map(p=>{
    let slot=side.participantSlots.get(p.id);
@@ -317,8 +423,58 @@ function simulate(h,a,managed=false,options={}){
 function record(r){for(const [c,g,k] of [[r.h,r.hg,r.ag],[r.a,r.ag,r.hg]]){let t=s.table[c];t.p++;t.gf+=g;t.ga+=k;if(g>k){t.w++;t.pts+=3}else if(g===k){t.d++;t.pts++}else t.l++}}
 function start(){
  let pair=next();if(!pair||live)return;
- if(s.xi.some(id=>!availableForMatch(find(s.club,id))))s.xi=selectXI(s.club,s.shape);
- live={r:null,minute:0,phase:'pre',pair,bonus:0};view='Match';render();
+ if(s.xi.length!==11||new Set(s.xi).size!==11||s.xi.some(id=>!find(s.club,id)||!availableForMatch(find(s.club,id))))s.xi=selectXI(s.club,s.shape);
+ live={r:null,minute:0,phase:'pre',pair,bonus:0,commentary:[],substitutions:0};view='Match';render();
+}
+function stopMatchClock(){if(matchTimer){clearInterval(matchTimer);matchTimer=null}if(live)live.running=false}
+function playMatchClock(){
+ stopMatchClock();if(!live||!['first','second'].includes(live.phase))return;
+ live.running=true;let speed=Math.max(1,Number(s.matchSpeed)||5);
+ matchTimer=setInterval(()=>{
+  if(!live||!['first','second'].includes(live.phase)){stopMatchClock();return}
+  let {h,a}=live.pair,from=live.minute+1,limit=live.phase==='first'?45:90,to=Math.min(limit,from);
+  let old=live.r,priorEvents=old?.events?.length||0;
+  live.r=simulate(h,a,true,{from,to,prior:old||undefined,userBonus:live.bonus||0});
+  live.minute=to;
+  let added=live.r.events.slice(priorEvents).filter(e=>e.m===to);
+  if(added.length)for(let e of added)live.commentary.push({minute:to,text:e.text});
+  else if(to%3===0){
+   let team=to%2? h:a,lines=['keep the ball moving in midfield','probe for space behind the defence','switch play toward the far side','press high to win possession','slow the tempo and hold their shape','carry the ball into the final third'];
+   live.commentary.push({minute:to,text:team+' '+lines[Math.floor(Math.random()*lines.length)+0]+'.'});
+  }
+  live.commentary=live.commentary.slice(-48);
+  if(to===45){live.phase='half';message='Half time. The first half has been simulated.';stopMatchClock()}
+  else if(to===90){live.phase='post';message='Full time. Deliver your post match talk.';stopMatchClock()}
+  save();if(view==='Match')render();
+ },Math.max(80,Math.floor(1000/speed)));
+}
+function useSubstitution(){
+ if(!live||!['first','second','half'].includes(live.phase)||live.substitutions>=5)return;
+ let team=live.r.lineups.find(x=>x.club===s.club),out=s.matchSubOut,inId=s.matchSubIn;
+ let index=team?.players.indexOf(out),player=find(s.club,inId),old=find(s.club,out);
+ if(index==null||index<0||!player||!old||!team.bench.includes(inId)||!availableForMatch(player)){message='Choose an available player from the bench and a player currently on the pitch.';render();return}
+ let slot=team.slots[index];team.players[index]=inId;team.bench=team.bench.filter(id=>id!==inId);team.bench.push(out);
+ if(!team.participants.some(x=>x.id===inId))team.participants.push({id:inId,slot});
+ team.participants=team.participants.map(x=>x.id===inId?{...x,slot}:x);
+ s.xi=team.players.slice();live.r.events.push({m:live.minute,kind:'Substitution',text:s.club+': '+player.name+' replaces '+old.name});
+ live.commentary.push({minute:live.minute,text:player.name+' comes on for '+old.name+'.'});live.commentary=live.commentary.slice(-48);
+ live.substitutions++;message=player.name+' replaces '+old.name+'. '+(5-live.substitutions)+' substitutions remain.';save();render();
+}
+function changeLiveFormation(shape){
+ if(!live||!['first','second','half'].includes(live.phase))return;
+ let lineup=live.r.lineups.find(x=>x.club===s.club);if(!lineup)return;
+ let pool=lineup.players.map(id=>find(s.club,id)).filter(Boolean);
+ dev.config(s).roles=[];s.shape=shape;s.xi=selectXI(s.club,shape,pool);
+ let availableIds=[...new Set([...lineup.players,...lineup.bench])],old= new Set(lineup.players);
+ lineup.players=s.xi.slice();lineup.slots=shapes[shape].slice();
+ lineup.bench=availableIds.filter(id=>!s.xi.includes(id));
+ for(let i=0;i<lineup.players.length;i++){
+  let id=lineup.players[i],found=lineup.participants.find(x=>x.id===id);
+  if(found)found.slot=lineup.slots[i];else lineup.participants.push({id,slot:lineup.slots[i]});
+ }
+ lineup.choices=[];
+ live.commentary.push({minute:live.minute,text:'The team changes shape to '+shape+'.'});live.commentary=live.commentary.slice(-48);
+ message='Formation changed to '+shape+'.';save();render();
 }
 function matchTalk(kind,choice){
  if(!live)return;
@@ -326,60 +482,70 @@ function matchTalk(kind,choice){
  if(kind==='pre'){
   let effect=choice==='confident'?2:choice==='demanding'?1:choice==='calm'?0:-1;
   players.forEach(p=>career.setMood(s,p.id,career.mood(s,p.id)+(choice==='demanding'?-1:choice==='confident'?3:choice==='encourage'?4:0)));
-  live.bonus=effect;live.r=simulate(pair[0],pair[1],true,{from:1,to:45,userBonus:effect});live.minute=45;live.phase='half';
+  live.bonus=effect;live.r={h:pair[0],a:pair[1],hg:0,ag:0,events:[],shots:[0,0],lineups:[]};live.minute=0;live.phase='first';
   message=choice==='calm'?'You asked the team to stay composed.':choice==='demanding'?'You challenged the squad to set the tempo.':'You addressed the squad before kick-off.';
+  save();render();playMatchClock();return;
  }else if(kind==='half'){
   let effect=choice==='demanding'?2:choice==='encourage'?1:choice==='adjust'?0:-1;
   players.forEach(p=>career.setMood(s,p.id,career.mood(s,p.id)+(choice==='demanding'?-1:choice==='encourage'?4:choice==='calm'?2:0)));
-  live.r=simulate(pair[0],pair[1],true,{from:46,to:90,prior:live.r,userBonus:effect});live.minute=90;live.phase='post';live.bonus+=effect;
-  message='Half time talk delivered. The second half has been simulated.';
+  live.bonus+=effect;live.phase='second';message='Half time talk delivered. The second half is under way.';
+  save();render();playMatchClock();return;
  }else{
   let r=live.r,scored=r.h===s.club?r.hg:r.ag,conceded=r.h===s.club?r.ag:r.hg;
   let effect=scored>conceded?choice==='praise'?6:choice==='standards'?2:0:scored===conceded?choice==='united'?4:choice==='standards'?-1:1:choice==='support'?5:choice==='apologise'?2:-3;
   players.forEach(p=>career.setMood(s,p.id,effect+(choice==='standards'&&scored<conceded?-2:0)));
   s.managerTrust=Math.max(20,Math.min(99,s.managerTrust+(effect>3?1:effect< -1?-2:0)));
-  finish();
+  stopMatchClock();finish();
  }
  save();render();
 }
 function advance(n){if(!live)return;live.minute=Math.min(90,live.minute+n);render()}
-function finish(){if(!live||live.phase!=='post')return;let r=live.r,round=fixtures[s.day],results=[];for(const [h,a] of round){let result=h===r.h&&a===r.a?r:simulate(h,a);record(result);results.push(result);s.history.push({h:result.h,a:result.a,hg:result.hg,ag:result.ag,day:s.day})}s.day++;market.advance(s,clubs,results,c=>c===s.club?s.xi:selectXI(c,'4-3-3'),simulate);dev.train(s,squad(s.club),s.xi);career.afterRound(s,results);let season=null;if(s.day>=fixtures.length){s.leagueChampion=league()[0]?.[0]||null;season=career.seasonEnd(s);fixtures=schedule(s.calendar.year-2026);market.nextSeason(s,clubs);message='Season complete. '+(season?.ballon?season.ballon.name+' won the Ballon d’Or.':'A new season begins.')}else message='Matchday completed · '+r.h+' '+r.hg+'–'+r.ag+' '+r.a+' · time advances one week';save();live=null;view='Overview';render()}
+function finish(){if(!live||live.phase!=='post')return;let r=live.r,round=fixtures[s.day],results=[];for(const [h,a] of round){let result=h===r.h&&a===r.a?r:simulate(h,a);record(result);results.push(result);s.history.push({h:result.h,a:result.a,hg:result.hg,ag:result.ag,day:s.day})}s.day++;market.advance(s,clubs,results,c=>c===s.club?s.xi:selectXI(c,'4-3-3'),simulate);dev.train(s,squad(s.club),s.xi);career.afterRound(s,results);market.advanceTalks(s);market.processLoans(s);let season=null;if(s.day>=fixtures.length){s.leagueChampion=league()[0]?.[0]||null;season=career.seasonEnd(s);market.advanceTalks(s);market.processLoans(s);fixtures=schedule(s.calendar.year-2026);market.nextSeason(s,clubs);message='Season complete. '+(season?.ballon?season.ballon.name+' won the Ballon d’Or.':'A new season begins.')}else message='Matchday completed · '+r.h+' '+r.hg+'–'+r.ag+' '+r.a+' · time advances one week';save();live=null;view='Overview';render()}
 function shell(content){let nav=['Overview','Squad','Tactics','Match','League','Transfers','Training','Manager office','Save & settings'];return '<aside><div class="brand">◈ Touchline</div><small>Manager studio</small><div class="sidehead">MANAGEMENT</div>'+nav.map(n=>'<button class="nav '+(n===view?'active':'')+'" data-nav="'+esc(n)+'">'+esc(n)+(n==='Manager office'&&s.inbox.some(x=>x.status==='Open')?' · '+s.inbox.filter(x=>x.status==='Open').length:'')+'</button>').join('')+'<div class="asidefoot sidehead">'+esc(s.calendar.year)+'/'+String(s.calendar.year+1).slice(-2)+' · '+esc(career.date(s))+'</div></aside><main><div class="top"><div><div class="eyebrow">Manager career · '+esc(career.date(s))+'</div><strong>'+esc(s.club)+'</strong> <span class="pill">Season '+esc(s.calendar.year)+'/'+String(s.calendar.year+1).slice(-2)+' · Matchday '+Math.min(s.day+1,fixtures.length)+' / '+fixtures.length+'</span></div><select id="clubSelect" aria-label="Choose club">'+clubs.map(c=>'<option '+(c.name===s.club?'selected':'')+'>'+esc(c.name)+'</option>').join('')+'</select></div>'+ (message?'<div class="notice">'+esc(message)+' <button data-act="dismiss">Dismiss</button></div>':'')+content+'</main>'+modal}
 function overview(){let p=next(),rank=league().findIndex(([c])=>c===s.club)+1,c=byName(s.club),last=s.history.filter(r=>r.h===s.club||r.a===s.club).slice(-5).reverse(),potm=s.awards.month[0];return '<section class="hero"><div class="eyebrow">Club headquarters · '+esc(career.date(s))+'</div><h1>'+esc(s.club)+'</h1><p>'+esc(c.league)+' · UEFA rank '+(c.rank||'—')+' · '+esc(c.country)+'</p><div class="row"><button class="primary" data-act="start" '+(!p?'disabled':'')+'>Prepare next match</button><button data-nav="Tactics">Prepare tactics</button><button data-nav="Manager office">Inbox & awards'+(s.inbox.some(x=>x.status==='Open')?' · '+s.inbox.filter(x=>x.status==='Open').length:'')+'</button></div></section><div class="grid">'+[['Club prestige',s.market.clubs[s.club].prestige.toFixed(1)],['Manager trust',Math.round(s.managerTrust)+' / 100'],['League position',rank+' / '+clubs.length],['Squad strength',Math.round(rating(s.club))],['Transfer budget',money(s.budget)],['Next fixture',p?esc(p[0]===s.club?p[1]:p[0]):'Season complete'],['Player of the month',potm?esc(potm.name):'—']].map(([a,b])=>'<div class="card"><small>'+a+'</small><div class="number">'+b+'</div></div>').join('')+'</div><div class="split"><section class="card"><h2>Club identity</h2><p>'+esc(c.style)+'</p><h3>Strengths</h3>'+c.strengths.map(x=>'<span class="pill">'+esc(x)+'</span>').join('')+'<h3 style="margin-top:15px">Risks</h3>'+c.risks.map(x=>'<span class="pill">'+esc(x)+'</span>').join('')+'<p><small>'+esc(c.sourceNote||'Scouting interpretation')+'</small></p></section><section class="card"><h2>Recent results</h2>'+(last.length?last.map(r=>'<p>'+esc(r.h)+' <b>'+r.hg+'–'+r.ag+'</b> '+esc(r.a)+'</p>').join(''):'<p class="muted">Your season starts with the next match.</p>')+'</section></div>'}
-function squadView(){let ps=squad(s.club).slice().sort((a,b)=>b.ovr-a.ovr);return '<h1>Squad</h1><p class="muted">Select a player to view attributes, traits, potential and morale. Player conversations appear in the Manager office.</p><div class="card scroll"><table><thead><tr><th>Player</th><th>Role</th><th>Age</th><th>OVR</th><th>POT</th><th>Fitness</th><th>Morale</th><th>Status</th></tr></thead><tbody>'+ps.map(p=>'<tr><td><button data-player="'+esc(p.id)+'">'+esc(p.name)+'</button></td><td>'+esc(p.position)+'</td><td>'+p.age+'</td><td><b>'+p.ovr+'</b></td><td>'+p.potential+'</td><td>'+p.fitness+'%</td><td>'+Math.round(career.mood(s,p.id))+'</td><td>'+(s.people.holiday[p.id]>s.calendar.total?'Holiday':s.xi.includes(p.id)?'Starting XI':'Squad')+'</td></tr>').join('')+'</tbody></table></div>'}
+function squadView(){let ps=squad(s.club).slice().sort((a,b)=>b.ovr-a.ovr);return '<h1>Squad</h1><p class="muted">Select a player to view attributes, traits, potential and morale. Player conversations appear in the Manager office.</p><div class="card scroll"><table><thead><tr><th>Player</th><th>Role</th><th>Age</th><th>OVR</th><th>POT</th><th>Fitness</th><th>Morale</th><th>Status</th></tr></thead><tbody>'+ps.map(p=>{let injury=s.people.injury?.[p.id];return '<tr><td><button data-player="'+esc(p.id)+'">'+esc(p.name)+'</button></td><td>'+esc(p.position)+'</td><td>'+p.age+'</td><td><b>'+p.ovr+'</b></td><td>'+p.potential+'</td><td>'+p.fitness+'%</td><td>'+Math.round(career.mood(s,p.id))+'</td><td>'+(injury?'Injured · '+Math.max(0,injury.until-s.calendar.total)+' days':s.people.holiday[p.id]>s.calendar.total?'Holiday':s.xi.includes(p.id)?'Starting XI':'Squad')+'</td></tr>'}).join('')+'</tbody></table></div>'}
 
 const human=k=>String(k).replace(/([A-Z])/g,' $1');
 const options=(values,selected)=>values.map(v=>'<option value="'+esc(v)+'" '+(v===selected?'selected':'')+'>'+esc(v)+'</option>').join('');
 function tactics(){
- let slots=shapes[s.shape],ps=squad(s.club),d=dev.config(s),metrics=dev.team(s.xi.map(id=>find(s.club,id)).filter(Boolean),slots,d.roles,p=>s.market.players[p.id]?.form??6.7,d.instructions);
+ if(s.xi.length!==11||new Set(s.xi).size!==11||s.xi.some(id=>!find(s.club,id)||!availableForMatch(find(s.club,id)))){s.xi=selectXI(s.club,s.shape);save()}
+ let slots=shapes[s.shape],ps=squad(s.club),d=dev.config(s),metrics=dev.team(s.xi.map(id=>find(s.club,id)).filter(Boolean),slots,d.roles,p=>(s.market.players[p.id]?.form??6.7)+(career.mood(s,p.id)-68)*.035,{...d.instructions,players:d.playerInstructions},(p,slot)=>s.people.familiarity?.[p.id]?.[slot]||0);
  let controls=[['shape','Formation',Object.keys(shapes)],['mentality','Mentality',['Defensive','Balanced','Attacking']],['press','Press',['Low','Standard','High']],['tempo','Tempo',['Slow','Standard','Fast']]];
  let extra=[['width','Attacking width',['Narrow','Standard','Wide']],['build','Passing',['Short','Mixed','Direct']],['line','Defensive line',['Deep','Standard','High']],['transition','Transition',['Balanced','Counter','Counter press']]];
  let field=(label,attr,vals,val)=>'<label>'+label+'<br><select '+attr+'>'+options(vals,val)+'</select></label>';
- return '<h1>Tactics</h1><section class="card"><h2>Team instructions</h2><div class="row">'+controls.map(([k,l,v])=>field(l,'data-setting="'+k+'"',v,s[k])).join('')+extra.map(([k,l,v])=>field(l,'data-instruction="'+k+'"',v,d.instructions[k])).join('')+'</div></section>'+
+ let fixture=next(),opponent=fixture?(fixture[0]===s.club?fixture[1]:fixture[0]):null,opp=opponent?byName(opponent):null,oppRecent=opponent?s.history.filter(r=>r.h===opponent||r.a===opponent).slice(-3).reverse():[],oppUnavailable=opponent?squad(opponent).filter(p=>!availableForMatch(p)):[];
+ let analysis=opp?'<section class="card"><h2>Opposition analysis · '+esc(opponent)+'</h2><p>'+esc(opp.style)+'</p><p><b>Strengths:</b> '+opp.strengths.map(esc).join(' · ')+'<br><b>Risks to target:</b> '+opp.risks.map(esc).join(' · ')+'</p><p><b>Likely approach:</b> '+esc(opp.style)+' · '+(rating(opponent)>=rating(s.club)?'They rate stronger on paper; protect space and pick transition moments.':'You rate stronger on paper; use width and keep their counter route closed.')+'</p><p><b>Recent results:</b> '+(oppRecent.length?oppRecent.map(r=>esc(r.h)+' '+r.hg+'–'+r.ag+' '+esc(r.a)).join(' · '):'No completed fixtures')+'</p>'+(oppUnavailable.length?'<p><b>Unavailable:</b> '+oppUnavailable.map(p=>esc(p.name)).join(', ')+'</p>':'<p><b>Unavailable:</b> none reported</p>')+'</section>':'<section class="card"><h2>Opposition analysis</h2><p>Season complete. No next opponent to scout.</p></section>';
+ return '<div class="row spread"><h1>Tactics</h1><button class="primary" data-act="best-team">Auto pick best team</button></div>'+analysis+'<section class="card"><h2>Team instructions</h2><div class="row">'+controls.map(([k,l,v])=>field(l,'data-setting="'+k+'"',v,s[k])).join('')+extra.map(([k,l,v])=>field(l,'data-instruction="'+k+'"',v,d.instructions[k])).join('')+'</div></section>'+
  '<div class="grid">'+[['Attack',metrics.attack],['Defence',metrics.defence],['Creation',metrics.creation],['Press',metrics.press]].map(([l,v])=>'<div class="card"><small>'+l+'</small><div class="number">'+Math.round(v)+'</div></div>').join('')+'</div>'+
  '<div class="split"><section class="pitch">'+(s.shape==='4-2-3-1'?[[0],[1,2,3,4],[5,6],[7,8,9],[10]]:s.shape==='3-4-3'?[[0],[1,2,3],[4,5,6,7],[8,9,10]]:s.shape==='4-4-2'?[[0],[1,2,3,4],[5,6,7,8],[9,10]]:[[0],[1,2,3,4],[5,6,7],[8,9,10]]).map(line=>'<div class="line">'+line.filter(i=>i<slots.length).map(i=>'<div class="playerdot">'+esc(slots[i])+'<br>'+esc(find(s.club,s.xi[i])?.name||'Empty')+'<br><small>'+esc(dev.getRole(slots[i],d.roles[i]).name)+'</small></div>').join('')+'</div>').join('')+'</section>'+
  '<section class="card"><h2>Starting eleven and roles</h2><p class="muted">Role skills, positional familiarity, form and fitness affect match performance. Duties change the balance of attacking and defensive work.</p>'+
  slots.map((slot,i)=>{
-  let p=find(s.club,s.xi[i]),role=dev.getRole(slot,d.roles[i]),fit=p?dev.playerRole(p,slot,d.roles[i],s.market.players[p.id]?.form??6.7):null;
-  return '<div class="tactic-row"><b>'+i+' · '+slot+'</b> <select aria-label="Player in slot '+i+'" data-slot="'+i+'">'+ps.filter(q=>(slot==='GK')===dev.positions(q).has('GK')).map(q=>'<option value="'+esc(q.id)+'" '+(s.xi[i]===q.id?'selected':'')+'>'+esc(q.name)+' · '+q.ovr+'</option>').join('')+'</select>'+
-   '<div class="row"><label>Role <select data-role-slot="'+i+'">'+options(dev.roleList(slot).map(r=>r[0]),role.name)+'</select></label><label>Duty <select data-duty-slot="'+i+'">'+options(dev.dutyOptions(slot),role.duty)+'</select></label></div>'+
+  let p=find(s.club,s.xi[i]),learned=p?(s.people.familiarity?.[p.id]?.[slot]||0):0,role=dev.getRole(slot,d.roles[i]),fit=p?dev.playerRole(p,slot,d.roles[i],s.market.players[p.id]?.form??6.7,learned):null;
+  let instruction=p?(d.playerInstructions[p.id]||'Balanced'):'Balanced';
+  let choices=ps.filter(q=>(slot==='GK')===dev.positions(q).has('GK')&&availableForMatch(q)).map(q=>({q,fit:dev.familiarity(q,slot,s.people.familiarity?.[q.id]?.[slot]||0)})).sort((a,b)=>b.fit-a.fit||b.q.ovr-a.q.ovr);
+  return '<div class="tactic-row"><b>'+i+' · '+slot+'</b> <select aria-label="Player in slot '+i+'" data-slot="'+i+'">'+choices.map(({q,fit})=>'<option value="'+esc(q.id)+'" '+(s.xi[i]===q.id?'selected':'')+'>'+esc(q.name)+' · '+q.ovr+' · '+Math.round(fit*100)+'% familiar</option>').join('')+'</select>'+
+   '<div class="row"><label>Role <select data-role-slot="'+i+'">'+options(dev.roleList(slot).map(r=>r[0]),role.name)+'</select></label><label>Duty <select data-duty-slot="'+i+'">'+options(dev.dutyOptions(slot),role.duty)+'</select></label><label>Player instruction <select data-player-instruction="'+esc(p?.id||'')+'">'+options(['Balanced','Stay wide','Cut inside','Press more','Hold position','Roam','Overlap'],instruction)+'</select></label></div>'+
    (fit?'<small>Role quality '+Math.round(fit.quality)+' · Familiarity '+Math.round(fit.fit*100)+'% · Form '+(s.market.players[p.id]?.form??6.7).toFixed(1)+' · '+esc(role.keys.map(human).join(', '))+'</small>':'')+'</div>';
  }).join('')+'</section></div>';
 }
 function matchView(){
  if(!live)return '<h1>Match centre</h1><div class="hero"><div class="eyebrow">'+esc(career.date(s))+'</div><h2>'+(next()?esc(next().join(' vs ')):'Season complete')+'</h2><p>The match will simulate in two halves, with a team talk before kick-off, one at half time, and a post match debrief.</p><button class="primary" data-act="start" '+(!next()?'disabled':'')+'>Prepare team</button></div>';
- let {r,phase}=live,pair=live.pair,h=pair[0],a=pair[1],ev=r?.events||[],label=phase==='pre'?'Pre match team talk':phase==='half'?'Half time · 45′':'Full time · 90′';
+ let {r,phase}=live,pair=live.pair,h=pair[0],a=pair[1],ev=r?.events||[],running=live.running,label=phase==='pre'?'Pre match team talk':phase==='half'?'Half time · 45′':phase==='post'?'Full time · 90′':(live.minute+'′ · '+(phase==='first'?'First half':'Second half'));
  let score=r?h+' '+r.hg+'–'+r.ag+' '+a:'';
  let actions=phase==='pre'?'<p>Choose your message before the team takes the pitch.</p><div class="row"><button class="primary" data-talk="pre" data-choice="confident">Back the team</button><button data-talk="pre" data-choice="calm">Keep it calm</button><button data-talk="pre" data-choice="demanding">Demand a fast start</button></div>':
- phase==='half'?'<div class="card"><h2>'+esc(score)+'</h2><p>Make one change to the team’s mood before the second half is simulated.</p><div class="row"><button class="primary" data-talk="half" data-choice="encourage">Encourage the team</button><button data-talk="half" data-choice="adjust">Reinforce the game plan</button><button data-talk="half" data-choice="demanding">Demand more</button></div></div>':
- '<div class="card"><h2>'+esc(score)+'</h2><p>Address the result and set expectations for the squad.</p><div class="row"><button class="primary" data-talk="post" data-choice="'+(r.hg===r.ag?'united':r.hg>r.ag?'praise':'support')+'">'+(r.hg===r.ag?'Keep the group together':r.hg>r.ag?'Praise the performance':'Support the players')+'</button><button data-talk="post" data-choice="standards">Set higher standards</button><button data-talk="post" data-choice="apologise">Take responsibility</button></div></div>';
+ phase==='half'?'<div class="card"><h2>'+esc(score)+'</h2><p>Your players have a short break. Set your tone, adjust the shape and make substitutions before the second half.</p><div class="row"><label>Formation <select data-match-formation>'+options(Object.keys(shapes),s.shape)+'</select></label><label>Sub off <select data-sub-out>'+(live.r.lineups.find(x=>x.club===s.club)?.players||[]).map(id=>'<option value="'+esc(id)+'" '+(s.matchSubOut===id?'selected':'')+'>'+esc(find(s.club,id)?.name||'Player')+'</option>').join('')+'</select></label><label>Sub on <select data-sub-in>'+(live.r.lineups.find(x=>x.club===s.club)?.bench||[]).map(id=>'<option value="'+esc(id)+'" '+(s.matchSubIn===id?'selected':'')+'>'+esc(find(s.club,id)?.name||'Player')+'</option>').join('')+'</select></label><button data-act="sub" '+(live.substitutions>=5?'disabled':'')+'>Substitute · '+(5-live.substitutions)+' left</button></div><div class="row" style="margin-top:12px"><button class="primary" data-talk="half" data-choice="encourage">Encourage the team</button><button data-talk="half" data-choice="adjust">Reinforce the game plan</button><button data-talk="half" data-choice="demanding">Demand more</button></div></div>':
+ phase==='post'?'<div class="card"><h2>'+esc(score)+'</h2><p>Address the result and set expectations for the squad.</p><div class="row"><button class="primary" data-talk="post" data-choice="'+(r.hg===r.ag?'united':r.hg>r.ag?'praise':'support')+'">'+(r.hg===r.ag?'Keep the group together':r.hg>r.ag?'Praise the performance':'Support the players')+'</button><button data-talk="post" data-choice="standards">Set higher standards</button><button data-talk="post" data-choice="apologise">Take responsibility</button></div></div>':
+ '<div class="live-controls"><div class="row"><button data-act="pause">'+(running?'Pause':'Resume')+'</button><label>Speed <select data-match-speed>'+options(['1','2','5','10'],String(s.matchSpeed||5)).replace(/value="(\d+)"/g,'value="$1"')+'</select></label><b>'+esc(score)+'</b></div><progress max="90" value="'+live.minute+'"></progress><div class="row"><label>Formation <select data-match-formation>'+options(Object.keys(shapes),s.shape)+'</select></label><label>Sub off <select data-sub-out>'+(live.r.lineups.find(x=>x.club===s.club)?.players||[]).map(id=>'<option value="'+esc(id)+'" '+(s.matchSubOut===id?'selected':'')+'>'+esc(find(s.club,id)?.name||'Player')+'</option>').join('')+'</select></label><label>Sub on <select data-sub-in>'+(live.r.lineups.find(x=>x.club===s.club)?.bench||[]).map(id=>'<option value="'+esc(id)+'" '+(s.matchSubIn===id?'selected':'')+'>'+esc(find(s.club,id)?.name||'Player')+'</option>').join('')+'</select></label><button data-act="sub" '+(live.substitutions>=5?'disabled':'')+'>Make substitution · '+(5-live.substitutions)+' left</button></div></div>';
+ let commentary=live.commentary||[];
  return '<h1>Match centre</h1><div class="hero"><div class="eyebrow">'+label+' · '+esc(career.date(s))+'</div>'+(r?'<h2>'+esc(score)+'</h2>':'<h2>'+esc(h)+' vs '+esc(a)+'</h2>')+actions+'</div>'+
- (ev.length?'<section class="card"><h2>Match events</h2><div class="log">'+ev.slice().reverse().map(e=>'<p><b>'+e.m+'′</b> · '+esc(e.text)+'</p>').join('')+'</div></section>':'');
+ (commentary.length?'<section class="card"><h2>Live commentary</h2><div class="log live-commentary">'+commentary.slice(-9).reverse().map(e=>'<p><b>'+e.minute+'′</b> · '+esc(e.text)+'</p>').join('')+'</div></section>':'')+
+ (ev.length?'<section class="card"><h2>Important match events</h2><div class="log">'+ev.filter(e=>['Goal','Chance','Yellow card','Substitution','Red card','Penalty'].includes(e.kind)).slice().reverse().map(e=>'<p><b>'+e.m+'′</b> · '+esc(e.text)+'</p>').join('')+'</div></section>':'');
 }
 function leagueView(){return '<h1>League table</h1><p class="muted">Cross-league exhibition competition · home and away</p><div class="card scroll"><table><tr><th>#</th><th>Club</th><th>P</th><th>W</th><th>D</th><th>L</th><th>GD</th><th>Pts</th></tr>'+league().map(([n,t],i)=>'<tr><td>'+ (i+1)+'</td><td>'+esc(n)+'</td><td>'+t.p+'</td><td>'+t.w+'</td><td>'+t.d+'</td><td>'+t.l+'</td><td>'+(t.gf-t.ga)+'</td><td><b>'+t.pts+'</b></td></tr>').join('')+'</table></div>'}
 let marketDraft=null,marketTab='Market';
+function stateLoans(){return (s.market.loans||[]).filter(l=>l.status==='Active'&&(l.to===s.club||l.from===s.club))}
 function marketNav(){
- return '<div class="row" style="margin:14px 0">'+['Market','Offers','Club profiles','Transfer news','Cup'].map(t=>'<button data-mkt="tab" data-tab="'+esc(t)+'" class="'+(marketTab===t?'primary':'')+'">'+esc(t)+(t==='Offers'?' ('+market.incoming(s).length+')':'')+'</button>').join('')+'</div>';
+ return '<div class="row" style="margin:14px 0">'+['Market','Offers','Loans','Club profiles','Transfer news','Cup'].map(t=>'<button data-mkt="tab" data-tab="'+esc(t)+'" class="'+(marketTab===t?'primary':'')+'">'+esc(t)+(t==='Offers'?' ('+market.incoming(s).length+')':t==='Loans'?' ('+(stateLoans().length)+')':'')+'</button>').join('')+'</div>';
 }
 function transfers(){
  let state=s.market,me=state.clubs[s.club],open=market.windowOpen(s);
@@ -396,6 +562,10 @@ function transfers(){
    return '<div class="card" style="margin:10px 0"><h3>'+esc(p?.name||'Player')+' · '+money(b.fee)+'</h3><p>'+esc(b.to)+' · €'+b.wage+'k/week · expires in '+(b.expires-state.week)+' matchdays</p><div class="row"><button class="primary" data-mkt="accept" data-index="'+i+'">Accept offer</button><button data-mkt="decline" data-index="'+i+'">Decline</button></div></div>';
   }).join(''):'<p class="muted">No active offers for your players.</p>')+'</section>';
  }
+ if(marketTab==='Loans'){
+  let loans=stateLoans();
+  return head+'<section class="card"><h2>Loan register</h2>'+(loans.length?loans.map(l=>'<article class="office-note"><b>'+esc(l.name)+'</b> · '+(l.to===s.club?'On loan to your club':'Loaned out from your club')+'<p>'+esc(l.from)+' → '+esc(l.to)+' · '+money(l.fee)+' loan fee · €'+l.wage+'k/week · returns '+esc(career.date(s,l.end-s.calendar.total))+'</p></article>').join(''):'<p class="muted">No current loans. Select Loan approach in the market to negotiate a temporary move.</p>')+'</section>';
+ }
  if(marketTab==='Club profiles'){
   return head+'<div class="card scroll"><table><tr><th>Club</th><th>Prestige</th><th>Negotiation approach</th><th>Trophies</th></tr>'+
    Object.entries(state.clubs).sort((a,b)=>b[1].prestige-a[1].prestige).map(([c,x])=>'<tr><td>'+esc(c)+'</td><td>'+x.prestige.toFixed(1)+'</td><td>'+esc(x.policy)+'<br><small>'+esc(market.policies[x.policy].description)+'</small></td><td>'+x.trophies+'</td></tr>').join('')+'</table></div>';
@@ -411,27 +581,28 @@ function transfers(){
  return head+'<input id="search" placeholder="Search player or club" value="'+esc(filter)+'"><div class="card scroll" style="margin-top:14px"><table><tr><th>Player</th><th>Club</th><th>OVR</th><th>Market value</th><th>Interest</th><th></th></tr>'+
  pool.map(p=>{
   let x=state.players[p.id],b=market.active(s,p.id).length;
-  return '<tr><td>'+esc(p.name)+'</td><td>'+esc(p.from)+'</td><td>'+p.ovr+'</td><td>'+money(x.value)+'</td><td>'+(b?b+' rival bid'+(b===1?'':'s'):'—')+'</td><td><button data-mkt="open" data-id="'+esc(p.id)+'" data-from="'+esc(p.from)+'" '+(!open?'disabled':'')+'>Negotiate</button></td></tr>';
+  return '<tr><td>'+esc(p.name)+'</td><td>'+esc(p.from)+'</td><td>'+p.ovr+'</td><td>'+money(x.value)+'</td><td>'+(b?b+' rival bid'+(b===1?'':'s'):'—')+'</td><td><button data-mkt="open" data-type="Permanent" data-id="'+esc(p.id)+'" data-from="'+esc(p.from)+'" '+(!open?'disabled':'')+'>Permanent</button> <button data-mkt="open" data-type="Loan" data-id="'+esc(p.id)+'" data-from="'+esc(p.from)+'" '+(!open?'disabled':'')+'>Loan</button></td></tr>';
  }).join('')+'</table></div><p class="muted">Market values change during the season. Enter your own offer to begin negotiations.</p>';
 }
 function draftModal(){
  let d=marketDraft,p=market.player(s,d.from,d.id);if(!p){modal=null;return}
- let x=s.market.players[p.id],b=market.active(s,p.id);
+ let x=s.market.players[p.id],b=market.active(s,p.id),t=market.talkFor(s,d.from,d.id,s.club)||market.openTalk(s,d.from,p,s.club,d.type||'Permanent'),pending=t.pending;
  modal='<div class="overlay"><section class="modal"><div class="row spread"><div class="eyebrow">Transfer negotiation</div><button data-mkt="close">Close</button></div>'+
  '<h2>'+esc(p.name)+'</h2><p>'+esc(d.from)+' · OVR '+p.ovr+' · '+money(x.value)+' market value</p>'+
- '<p><span class="pill">'+esc(s.market.clubs[d.from].policy)+'</span> · Contract remaining '+x.years.toFixed(1)+' years</p>'+
+ '<p><span class="pill">'+esc(s.market.clubs[d.from].policy)+'</span> · '+(t.type==='Loan'?'Loan discussion':'Permanent transfer')+' · Contract remaining '+x.years.toFixed(1)+' years</p>'+
  (x.source?'<p><a class="link" target="_blank" rel="noopener" href="'+esc(x.source)+'">Transfermarkt starting value</a> · '+money(x.initial)+'</p>':'<p class="muted">Starting value estimated by the game.</p>')+
  '<h3>Rival interest</h3>'+(b.length?b.map(v=>'<p class="pill">'+esc(v.to)+' interested</p>').join(''):'<p class="muted">No competing bids currently known.</p>')+
- '<div class="grid"><label>Transfer fee (€m)<br><input id="mkt-fee" type="number" min="0" step=".1" placeholder="Your offer" value="'+esc(d.fee)+'"></label>'+
- '<label>Weekly wage (€k)<br><input id="mkt-wage" type="number" min="0" step="1" placeholder="Your offer" value="'+esc(d.wage)+'"></label>'+
- '<label>Squad role<br><select id="mkt-role">'+market.roles.map(r=>'<option '+(d.role===r?'selected':'')+'>'+r+'</option>').join('')+'</select></label></div>'+
- (d.reply?'<div class="notice">'+esc(d.reply)+'</div>':'')+
- '<button class="primary" data-mkt="submit">Submit offer</button></section></div>';
+ '<div class="notice">'+esc(t.reply||'Fee and wage discussions happen separately. Each club and player takes time to respond.')+'</div>'+
+ (pending?'<p><b>Response due '+esc(career.date(s,pending.readyAt-s.calendar.total))+'</b> · '+Math.max(0,pending.readyAt-s.calendar.total)+' days remain.</p><div class="row"><button data-mkt="one-day">Advance one day</button><button class="primary" data-mkt="wait">Advance to response</button></div>':
+ t.stage==='fee'?'<h3>'+(t.type==='Loan'?'Loan fee negotiation':'Transfer fee negotiation')+'</h3><div class="row"><label>'+(t.type==='Loan'?'Loan fee':'Transfer fee')+' (€m)<br><input id="mkt-fee" type="number" min="0" step=".1" placeholder="Your offer" value="'+esc(d.fee||'')+'"></label><button class="primary" data-mkt="submit-fee">Submit fee offer</button>'+(t.counterFee?'<button data-mkt="use-counter" data-counter="'+t.counterFee+'">Use club counter · '+money(t.counterFee)+'</button>':'')+'</div>':
+ t.stage==='wage'?'<h3>Player contract and wages</h3><div class="grid"><label>Weekly wage (€k)<br><input id="mkt-wage" type="number" min="0" step="1" placeholder="Your offer" value="'+esc(d.wage||'')+'"></label><label>Contract length (years)<br><input id="mkt-years" type="number" min="1" max="5" step="1" value="'+esc(d.years||4)+'"></label><label>Squad role<br><select id="mkt-role">'+market.roles.map(r=>'<option '+((d.role||t.role)===r?'selected':'')+'>'+r+'</option>').join('')+'</select></label><button class="primary" data-mkt="submit-wage">Submit contract offer</button>'+(t.counterWage?'<button data-mkt="use-wage-counter" data-counter="'+t.counterWage+'">Use player counter · €'+t.counterWage+'k/week</button>':'')+'</div><p class="muted">The player considers wages, contract length, role, ambition, loyalty and rival interest. They respond after a separate discussion.</p>':
+ t.stage==='ready'?'<p>Transfer fee agreed · €'+Number(t.fee).toFixed(1)+'m<br>Wages agreed · €'+t.wage+'k/week · '+esc(t.role)+'<br>Contract length · '+(t.years||4)+' years</p><button class="primary" data-mkt="terms">Review final terms</button>':
+ '<p>The discussion is '+esc(t.stage)+'.</p><button data-mkt="close">Close discussion</button>')+'</section></div>';
 }
 function signingScreen(p,d,signed=false){
  modal='<div class="overlay"><section class="modal"><div class="eyebrow">'+(signed?'Transfer completed':'Final confirmation')+'</div>'+
  '<h2>'+(signed?esc(p.name)+' signed':'Confirm signing')+'</h2><p>'+(signed?esc(p.name)+' has joined '+esc(s.club)+'.':'The club and player accepted your terms. Review them before completing the transfer.')+'</p>'+
- '<div class="grid">'+[['Player',p.name],['From',d.from],['To',s.club],['Transfer fee',money(d.fee)],['Weekly wage','€'+d.wage+'k'],['Squad role',d.role]].map(([k,v])=>'<div class="card"><small>'+esc(k)+'</small><div><b>'+esc(v)+'</b></div></div>').join('')+'</div>'+
+ '<div class="grid">'+[['Player',p.name],['From',d.from],['To',s.club],['Transfer fee',money(d.fee)],['Weekly wage','€'+d.wage+'k'],['Contract length',(d.years||4)+' years'],['Squad role',d.role]].map(([k,v])=>'<div class="card"><small>'+esc(k)+'</small><div><b>'+esc(v)+'</b></div></div>').join('')+'</div>'+
  (signed?'<div class="row"><button class="primary" data-mkt="done">Back to transfers</button><button data-mkt="squad">View squad</button></div>':
  '<div class="row"><button class="primary" data-mkt="confirm">Confirm signing</button><button data-mkt="edit">Edit offer</button></div>')+'</section></div>';
 }
@@ -446,28 +617,42 @@ function marketClick(d){
  if(d.mkt==='tab'){marketTab=d.tab;modal=null;render();return true}
  if(d.mkt==='open'){
   let p=market.player(s,d.from,d.id);if(!p)return true;
-  market.survey(s,d.from,p);let q=market.quote(s,d.from,p,s.club);
-  marketDraft={id:p.id,from:d.from,fee:'',wage:'',role:q.role};draftModal();save();render();return true;
+  if(d.type==='Loan'&&!market.windowOpen(s)){message='The transfer window is closed.';render();return true}
+  market.survey(s,d.from,p);let q=market.quote(s,d.from,p,s.club),type=d.type||'Permanent';
+  marketDraft={id:p.id,from:d.from,type,fee:'',wage:'',role:q.role};market.openTalk(s,d.from,p,s.club,type);draftModal();save();render();return true;
  }
  if(d.mkt==='close'){modal=null;marketDraft=null;render();return true}
  if(d.mkt==='edit'&&marketDraft){draftModal();render();return true}
  if(d.mkt==='done'||d.mkt==='squad'){modal=null;marketDraft=null;if(d.mkt==='squad')view='Squad';render();return true}
  if(d.mkt==='confirm'&&marketDraft){
-  let t=marketDraft,p=market.player(s,t.from,t.id);
+  let t=market.talkFor(s,marketDraft.from,marketDraft.id,s.club),p=market.player(s,marketDraft.from,marketDraft.id);
   if(!p){modal=null;marketDraft=null;message='The player has moved.';render();return true}
-  let result=market.negotiate(s,t.from,p,s.club,t.fee,t.wage,t.role);
-  if(result.ok){signingScreen(p,t,true);save();render();return true}
+  if(t?.stage!=='ready'){message='Both the transfer fee and player contract must be agreed first.';draftModal();render();return true}
+  let result=t.type==='Loan'?market.completeLoan(s,t.from,s.club,p,t.fee,t.wage,t.role,90):market.negotiate(s,t.from,p,s.club,t.fee,t.wage,t.role,false,t.years||4);
+  if(result.ok){t.stage='signed';t.reply='The deal is complete.';signingScreen(p,{...t,from:t.from},true);save();render();return true}
   t.reply=result.text;draftModal();save();render();return true;
  }
- if(d.mkt==='submit'&&marketDraft){
-  let t=marketDraft,p=market.player(s,t.from,t.id);
-  if(!p){modal=null;message='The player has moved.';render();return true}
-  let fee=document.getElementById('mkt-fee').value.trim(),wage=document.getElementById('mkt-wage').value.trim();
-  t.fee=fee;t.wage=wage;t.role=document.getElementById('mkt-role').value;
-  if(!fee||!wage){t.reply='Enter a transfer fee and weekly wage.';draftModal();render();return true}
-  let result=market.negotiate(s,t.from,p,s.club,Number(fee),Number(wage),t.role,true);
-  if(result.ok){t.fee=Number(fee);t.wage=Number(wage);signingScreen(p,t);save();render();return true}
-  t.reply=result.text;draftModal();save();render();return true;
+ if(['submit-fee','submit-wage','one-day','wait','use-counter','use-wage-counter','terms'].includes(d.mkt)&&marketDraft){
+  let draft=marketDraft,p=market.player(s,draft.from,draft.id),t=market.talkFor(s,draft.from,draft.id,s.club);
+  if(!p||!t){modal=null;message='Negotiation is no longer available.';render();return true}
+  if(d.mkt==='submit-fee'){
+   let amount=Number(document.getElementById('mkt-fee')?.value);
+   if(!Number.isFinite(amount)||amount<0){t.reply='Enter a non-negative fee offer.';draft.fee='';draftModal();render();return true}
+   draft.fee=amount;let res=market.submitFee(s,draft.from,p,s.club,amount,t.type);t.reply=res.text||t.reply;
+  }else if(d.mkt==='submit-wage'){
+   let amount=Number(document.getElementById('mkt-wage')?.value),years=Number(document.getElementById('mkt-years')?.value),role=document.getElementById('mkt-role')?.value||'Rotation';
+   if(!Number.isFinite(amount)||amount<0){t.reply='Enter a non-negative weekly wage.';draftModal();render();return true}
+   draft.wage=amount;draft.years=years;draft.role=role;let res=market.submitWage(s,draft.from,p,s.club,amount,role,years);t.reply=res.text||t.reply;
+  }else if(d.mkt==='use-counter'){draft.fee=Number(d.counter);}
+  else if(d.mkt==='use-wage-counter'){draft.wage=Number(d.counter);}
+  else if(d.mkt==='terms'){
+   if(t.stage!=='ready'){t.reply='The fee and contract stages both need agreement before final review.'}
+   else {signingScreen(p,{...t,from:draft.from});save();render();return true}
+  }else{
+   let n=d.mkt==='wait'?Math.max(1,(t.pending?.readyAt||s.calendar.total+1)-s.calendar.total):1;
+   career.advanceDays(s,n);market.advanceTalks(s);market.processLoans(s);
+  }
+  draftModal();save();render();return true;
  }
  if(d.mkt==='accept'||d.mkt==='decline'){
   let result=market.respond(s,+d.index,d.mkt==='accept');message=result.text;
@@ -480,16 +665,25 @@ function marketClick(d){
 
 function office(){
  let open=s.inbox.filter(n=>n.status==='Open'),closed=s.inbox.filter(n=>n.status!=='Open').slice(0,8),week=s.awards.week[0],years=s.awards.season||[];
+ let weeklyPitch='';
+ if(week){
+  let lines=week.formation==='4-2-3-1'?[[0],[1,2,3,4],[5,6],[7,8,9],[10]]:week.formation==='3-4-3'?[[0],[1,2,3],[4,5,6,7],[8,9,10]]:week.formation==='4-4-2'?[[0],[1,2,3,4],[5,6,7,8],[9,10]]:[[0],[1,2,3,4],[5,6,7],[8,9,10]];
+  let picked=new Set(),ordered=(shapes[week.formation]||shapes['4-3-3']).map(slot=>{let i=week.players.findIndex((p,j)=>!picked.has(j)&&p.slot===slot);if(i<0)i=week.players.findIndex((p,j)=>!picked.has(j)&&slot!=='GK'&&p.slot!=='GK');if(i>=0)picked.add(i);return week.players[i]});
+  weeklyPitch='<div class="pitch weekly-pitch">'+lines.map(row=>'<div class="line">'+row.map(i=>ordered[i]?'<div class="playerdot">'+esc(ordered[i].name)+'<br><small>'+esc(ordered[i].slot)+' · '+ordered[i].rating.toFixed(1)+'</small></div>':'').join('')+'</div>').join('')+'</div>';
+ }
  function replies(n){
   if(n.type==='playing-time')return [['promise','Promise regular chances'],['explain','Explain the competition'],['decline','Say no']];
   if(n.type==='holiday')return [['approve','Approve 12 day break'],['decline','Decline request']];
   if(n.type==='ultimatum')return [['agree','Accept their terms'],['decline','Refuse ultimatum']];
+  if(n.type==='departure')return [['support','Convince them to stay'],['agree','Accept the transfer request'],['decline','Reject the request']];
+  if(n.type==='rival')return [['read','Check transfer news']];
+  if(n.type==='injury'||n.type==='wonderkid'||n.type==='board'||n.type==='return'||n.type==='award')return [['read','Acknowledge']];
   if(n.type==='meeting')return [['support','Listen and support'],['decline','End the meeting']];
   return [['read','Dismiss']];
  }
  return '<h1>Manager office</h1><p class="muted">Your calendar, dressing room and season honours. Conversations affect player morale and future transfer decisions.</p><div class="grid">'+[['Calendar date',career.date(s)],['Manager trust',Math.round(s.managerTrust)+' / 100'],['Messages',open.length],['Transfer window',market.windowOpen(s)?'Open':'Closed']].map(([a,b])=>'<div class="card"><small>'+a+'</small><div class="number">'+esc(b)+'</div></div>').join('')+'</div>'+
  '<section class="card"><h2>Inbox</h2>'+(open.length?open.map(n=>'<article class="office-note"><div class="row spread"><b>'+esc(n.name||'Club news')+'</b><small>'+esc(n.date)+'</small></div><p>'+esc(n.text)+'</p>'+(n.type==='holiday'?'<p class="muted">While away, the player will miss selection and recover extra fitness.</p>':'')+'<div class="row">'+replies(n).map(([act,label])=>'<button class="'+(act==='promise'||act==='approve'||act==='agree'||act==='support'?'primary':'')+'" data-office-reply="'+act+'" data-note="'+esc(n.id)+'">'+label+'</button>').join('')+'</div></article>').join(''):'<p class="muted">No new messages. Players may contact you about playing time, rest or their future.</p>')+'</section>'+
- '<div class="split" style="margin-top:15px"><section class="card"><h2>Latest Team of the Week</h2>'+(week?'<p class="muted">'+esc(week.date)+'</p>'+week.players.map((p,i)=>'<p><b>'+String(i+1).padStart(2,'0')+' · '+esc(p.role)+'</b> · '+esc(p.name)+' · '+p.rating.toFixed(1)+'</p>').join(''):'<p class="muted">The first selection arrives after matchday one.</p>')+'</section><section class="card"><h2>Player of the Month</h2>'+(s.awards.month.length?s.awards.month.slice(0,6).map(a=>'<article class="office-note"><b>'+esc(a.name)+'</b> · '+esc(a.club)+'<p class="muted">'+esc(a.date)+' · '+a.rating+' average across '+a.runs+' appearances</p></article>').join(''):'<p class="muted">The first award is decided after four matchweeks.</p>')+'</section></div>'+
+ '<div class="split" style="margin-top:15px"><section class="card"><h2>Latest Team of the Week · '+esc(week?.formation||'—')+'</h2>'+(week?'<p class="muted">'+esc(week.date)+' · 11 players, arranged from their strongest eligible formation</p>'+weeklyPitch: '<p class="muted">The first selection arrives after matchday one.</p>')+'</section><section class="card"><h2>Player of the Month</h2>'+(s.awards.month.length?s.awards.month.slice(0,6).map(a=>'<article class="office-note"><b>'+esc(a.name)+'</b> · '+esc(a.club)+'<p class="muted">'+esc(a.date)+' · '+a.rating+' average across '+a.runs+' appearances</p></article>').join(''):'<p class="muted">The first award is decided after four matchweeks.</p>')+'</section></div>'+
  '<section class="card" style="margin-top:15px"><h2>Season honours</h2>'+(years.length?years.map(y=>'<article class="office-note"><h3>'+esc(y.season)+' · League champions '+esc(y.champion||'—')+'</h3>'+(y.ballon?'<p><b>Ballon d’Or · '+esc(y.ballon.name)+'</b> · '+esc(y.ballon.club)+' · '+y.ballon.rating+' average</p>':'')+(y.positions||[]).map(x=>'<span class="pill">'+esc(x.role)+' · '+esc(x.name)+' ('+esc(x.club)+')</span>').join('')+'</article>').join(''):'<p class="muted">The Ballon d’Or and position awards are handed out at the end of the season.</p>')+'</section>'+
  (closed.length?'<section class="card" style="margin-top:15px"><h2>Recent conversations</h2>'+closed.map(n=>'<p><small>'+esc(n.date)+'</small> · '+esc(n.text)+' <span class="pill">'+esc(n.reply||'Read')+'</span></p>').join('')+'</section>':'');
 }
@@ -512,8 +706,9 @@ function training(){
 function settings(){return '<h1>Save & settings</h1><div class="card"><p>Career saves automatically in this browser.</p><div class="row"><button data-act="save">Save now</button><button data-act="export">Export career</button><label>Import career <input type="file" id="import" accept=".json"></label></div><p class="muted">Changing clubs starts a new career. Export first to keep your current save.</p><button data-act="reset">Restart career</button></div><div class="card" style="margin-top:14px"><h2>About this database</h2><p>Independent football simulation. Attributes and potential are scouting estimates on a shared global scale. 90+ elite, 86–89 world class, 82–85 strong top-league starter, 78–81 starter, 74–77 rotation, 70–73 depth. Squad sources and available statistics appear in player profiles. The exhibition league, negotiations, wages and changing values are simulated. Initial market values are sourced from Transfermarkt where available.</p><a class="link" href="https://www.uefa.com/nationalassociations/uefarankings/club/">UEFA club rankings</a></div>'}
 function profile(id){let p=find(s.club,id);if(!p)return;modal='<div class="overlay"><section class="modal"><div class="row spread"><div class="eyebrow">Player profile</div><button data-act="close">Close</button></div><h2>'+esc(p.name)+'</h2><p>'+esc(p.position)+' · Age '+p.age+' · OVR '+p.ovr+' · POT '+p.potential+'</p><h3>Playstyles and traits</h3>'+[...(p.playstyles||[]),...(p.traits||[])].map(t=>'<span class="pill">'+esc(t)+'</span>').join('')+'<h3 style="margin-top:15px">Attributes</h3><div class="attrs">'+Object.entries(p.attributes||{}).map(([k,v])=>'<div class="attr">'+esc(k.replace(/([A-Z])/g,' $1'))+' <b>'+v+'</b><div class="bar"><i style="width:'+v+'%"></i></div></div>').join('')+'</div><h3 style="margin-top:15px">Season evidence</h3><p class="muted">'+esc(JSON.stringify(p.observed||{}))+'</p><small>'+esc(p.source||'Scouting estimates')+'</small></section></div>';render()}
 function render(){let pages={'Overview':overview,'Squad':squadView,'Tactics':tactics,'Match':matchView,'League':leagueView,'Transfers':transfers,'Training':training,'Manager office':office,'Save & settings':settings};app.innerHTML=shell(pages[view]())}
-app.addEventListener('click',e=>{let b=e.target.closest('button');if(!b)return;let d=b.dataset;if(marketClick(d))return;if(d.nav){view=d.nav;modal=null;message='';render();return}if(d.talk){matchTalk(d.talk,d.choice);return}if(d.officeReply){let n=s.inbox.find(x=>x.id===d.note);message=career.applyReply(s,n,d.officeReply);save();render();return}if(d.player){profile(d.player);return}if(d.buy){let list=squad(d.from),p=list.find(x=>x.id===d.buy);if(p&&fee(p)<=s.budget){s.budget=+(s.budget-fee(p)).toFixed(1);list.splice(list.indexOf(p),1);s.rosters[s.club].push(p);message=p.name+' signed.';save();render()}return}switch(d.act){case 'start':start();return;case 'advance':advance(15);return;case 'skip':advance(90);return;case 'finish':finish();return;case 'close':modal=null;break;case 'dismiss':message='';break;case 'save':save();message='Career saved.';break;case 'reset':if(!confirm('Restart this career? Export your save first if you want to keep it.'))return;fresh(s.club);view='Overview';message='Career restarted.';break;case 'export':{let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(s)],{type:'application/json'}));a.download='touchline-career.json';a.click();URL.revokeObjectURL(a.href);return}}render()});
-app.addEventListener('change',async e=>{let t=e.target;if(t.id==='clubSelect'){if(t.value!==s.club&&confirm('Start a new career at '+t.value+'?')){fresh(t.value);view='Overview';message='New career started.'}render();return}if(t.dataset.setting){s[t.dataset.setting]=t.value;if(t.dataset.setting==='shape'){s.xi=selectXI(s.club,s.shape);dev.config(s).roles=[];}save();render();return}if(t.dataset.instruction){dev.config(s).instructions[t.dataset.instruction]=t.value;save();render();return}if(t.dataset.roleSlot!==undefined||t.dataset.dutySlot!==undefined){let d=dev.config(s),i=+(t.dataset.roleSlot??t.dataset.dutySlot),slot=shapes[s.shape][i],r=dev.getRole(slot,d.roles[i]);d.roles[i]={name:t.dataset.roleSlot!==undefined?t.value:r.name,duty:t.dataset.dutySlot!==undefined?t.value:r.duty};save();render();return}if(t.dataset.devDefault){dev.config(s)[t.dataset.devDefault]=t.value;save();render();return}if(t.dataset.devPlan||t.dataset.devIntensity||t.dataset.devTarget){let id=t.dataset.devPlan||t.dataset.devIntensity||t.dataset.devTarget,p=find(s.club,id);if(!p)return;let r=dev.record(s,p);if(t.dataset.devPlan){r.plan=t.value}if(t.dataset.devIntensity){r.intensity=t.value}if(t.dataset.devTarget&&r.target!==t.value){r.target=t.value;r.progress=0}save();render();return}if(t.dataset.slot!==undefined){let i=+t.dataset.slot,j=s.xi.indexOf(t.value);if(j>=0)s.xi[j]=s.xi[i];s.xi[i]=t.value;save();render();return}if(t.id==='import'&&t.files[0]){try{let v=JSON.parse(await t.files[0].text());if(v.version!==1||!byName(v.club)||!v.rosters||!v.table||!shapes[v.shape]||!Array.isArray(v.xi))throw Error();s=v;career.init(s);fixtures=schedule(s.calendar.year-2026);if(!s.market){market.init(s,clubs,true);market.catchup(s,simulate)}live=null;view='Overview';save();message='Career imported.'}catch(err){message='This save could not be imported.'}render()}});
+app.addEventListener('click',e=>{let b=e.target.closest('button');if(!b)return;let d=b.dataset;if(marketClick(d))return;if(d.nav){view=d.nav;modal=null;message='';render();return}if(d.talk){matchTalk(d.talk,d.choice);return}if(d.officeReply){let n=s.inbox.find(x=>x.id===d.note);message=career.applyReply(s,n,d.officeReply);save();render();return}if(d.player){profile(d.player);return}if(d.buy){let list=squad(d.from),p=list.find(x=>x.id===d.buy);if(p&&fee(p)<=s.budget){s.budget=+(s.budget-fee(p)).toFixed(1);list.splice(list.indexOf(p),1);s.rosters[s.club].push(p);message=p.name+' signed.';save();render()}return}switch(d.act){case 'start':start();return;case 'pause':if(live?.running)stopMatchClock();else playMatchClock();save();render();return;case 'sub':useSubstitution();return;case 'advance':advance(15);return;case 'skip':advance(90);return;case 'finish':finish();return;case 'close':modal=null;break;case 'dismiss':message='';break;case 'save':save();message='Career saved.';break;case 'reset':if(!confirm('Restart this career? Export your save first if you want to keep it.'))return;stopMatchClock();fresh(s.club);view='Overview';message='Career restarted.';break;case 'export':{let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(s)],{type:'application/json'}));a.download='touchline-career.json';a.click();URL.revokeObjectURL(a.href);return}}render()});
+app.addEventListener('change',async e=>{let t=e.target;if(t.id==='clubSelect'){if(t.value!==s.club&&confirm('Start a new career at '+t.value+'?')){stopMatchClock();fresh(t.value);view='Overview';message='New career started.'}render();return}if(t.dataset.matchSpeed){s.matchSpeed=Number(t.value);if(live?.running)playMatchClock();save();render();return}if(t.dataset.matchFormation){changeLiveFormation(t.value);return}if(t.dataset.subOut){s.matchSubOut=t.value;return}if(t.dataset.subIn){s.matchSubIn=t.value;return}if(t.dataset.playerInstruction){let id=t.dataset.playerInstruction;dev.config(s).playerInstructions[id]=t.value;save();render();return}if(t.dataset.setting){s[t.dataset.setting]=t.value;if(t.dataset.setting==='shape'){dev.config(s).roles=[];s.xi=selectXI(s.club,s.shape);}save();render();return}if(t.dataset.instruction){dev.config(s).instructions[t.dataset.instruction]=t.value;save();render();return}if(t.dataset.roleSlot!==undefined||t.dataset.dutySlot!==undefined){let d=dev.config(s),i=+(t.dataset.roleSlot??t.dataset.dutySlot),slot=shapes[s.shape][i],r=dev.getRole(slot,d.roles[i]);d.roles[i]={name:t.dataset.roleSlot!==undefined?t.value:r.name,duty:t.dataset.dutySlot!==undefined?t.value:r.duty};save();render();return}if(t.dataset.devDefault){dev.config(s)[t.dataset.devDefault]=t.value;save();render();return}if(t.dataset.devPlan||t.dataset.devIntensity||t.dataset.devTarget){let id=t.dataset.devPlan||t.dataset.devIntensity||t.dataset.devTarget,p=find(s.club,id);if(!p)return;let r=dev.record(s,p);if(t.dataset.devPlan){r.plan=t.value}if(t.dataset.devIntensity){r.intensity=t.value}if(t.dataset.devTarget&&r.target!==t.value){r.target=t.value;r.progress=0}save();render();return}if(t.dataset.slot!==undefined){let i=+t.dataset.slot,j=s.xi.indexOf(t.value);if(j>=0&&j!==i){let old=s.xi[i];s.xi[i]=t.value;s.xi[j]=old}else if(j<0)s.xi[i]=t.value;if(s.xi[i]&&!availableForMatch(find(s.club,s.xi[i]))){message='That player is unavailable. They are recovering from an injury or on leave.';s.xi[i]=j>=0?s.xi[i]:undefined}else message='Starting XI updated.';save();render();return}if(t.id==='import'&&t.files[0]){try{let v=JSON.parse(await t.files[0].text());if(v.version!==1||!byName(v.club)||!v.rosters||!v.table||!shapes[v.shape]||!Array.isArray(v.xi))throw Error();stopMatchClock();s=v;career.init(s);fixtures=schedule(s.calendar.year-2026);if(!s.market){market.init(s,clubs,true);market.catchup(s,simulate)}s.xi=Array.isArray(s.xi)?s.xi:selectXI(s.club,s.shape);live=null;view='Overview';save();message='Career imported.'}catch(err){message='This save could not be imported.'}render()}});
 app.addEventListener('input',e=>{if(e.target.id==='search'){filter=e.target.value;let caret=e.target.selectionStart;render();let el=document.getElementById('search');el.focus();el.setSelectionRange(caret,caret)}});
+app.addEventListener('click',e=>{let b=e.target.closest('button');if(b?.dataset.act==='best-team'){s.xi=selectXI(s.club,s.shape);message='Best available XI selected using position fit, role skills, form and fitness.';save();render()}});
 render();
 })();

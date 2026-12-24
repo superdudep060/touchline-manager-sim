@@ -56,23 +56,32 @@ const positionMap={GK:'GK',CB:'CB',LCB:'CB',RCB:'CB',LB:'FB',RB:'FB',LWB:'FB',RW
 function positions(p){
  return new Set([p.role,...String(p.position||'').toUpperCase().split(/[,/ ]+/),...(p.trainedPositions||[])].map(x=>positionMap[x]).filter(Boolean));
 }
-function familiarity(p,slot){
+function familiarity(p,slot,learned=0){
  if(positions(p).has(slot))return 1;
  let near={GK:[],CB:['FB','DM'],FB:['CB','W','DM'],DM:['CM','CB'],CM:['DM','AM'],AM:['CM','W','ST'],W:['FB','AM','ST'],ST:['AM','W']};
- return (near[slot]||[]).some(x=>positions(p).has(x))?.93:.82;
+ let base=(near[slot]||[]).some(x=>positions(p).has(x))?.93:.78;
+ return Math.min(1,base+Math.max(0,Math.min(100,learned))/100*(1-base));
 }
 function attr(p,k){return p.attributes?.[k]??p.ovr??70}
-function playerRole(p,slot,choice,form=6.7){
- let r=getRole(slot,choice),d=dutyMods[r.duty],fit=familiarity(p,slot);
+function playerRole(p,slot,choice,form=6.7,learned=0){
+ let r=getRole(slot,choice),d=dutyMods[r.duty],fit=familiarity(p,slot,learned);
  let skill=r.keys.reduce((n,k)=>n+attr(p,k),0)/r.keys.length;
  let quality=(skill*.72+(p.ovr||skill)*.28)*fit*clamp(1+(form-6.7)*.015,.96,1.04)*(.91+.09*(p.fitness??100)/100);
  return {...r,fit,skill,quality,impact:r.mods.map((v,i)=>v*d[i])};
 }
-function team(players,slots,choices,form,instructions={}){
+function team(players,slots,choices,form,instructions={},learned=()=>0){
  let totals=[0,0,0,0,0],weights=[0,0,0,0,0],details=[];
  players.forEach((p,i)=>{
-  let slot=slots[i]||p.role||'CM',r=playerRole(p,slot,choices?.[i],form(p));details.push(r);
-  r.impact.forEach((v,j)=>{if(j===1&&slot==='GK')v=1.4;if(v>0){totals[j]+=r.quality*v;weights[j]+=v}});
+  let slot=slots[i]||p.role||'CM',r=playerRole(p,slot,choices?.[i],form(p),learned(p,slot));details.push(r);
+  let instruction=instructions.players?.[p.id],impact=r.impact.slice();
+  if(instruction==='Stay wide'){impact[3]+=.55;impact[2]+=.08}
+  if(instruction==='Cut inside'){impact[0]+=.35;impact[2]+=.14;impact[3]-=.2}
+  if(instruction==='Press more')impact[4]+=.55;
+  if(instruction==='Hold position'){impact[1]+=.35;impact[0]-=.12}
+  if(instruction==='Roam'){impact[2]+=.45;impact[1]-=.12}
+  if(instruction==='Overlap'){impact[0]+=.24;impact[3]+=.3;impact[4]+=.16}
+  r.instruction=instruction||'Balanced';r.impact=impact;
+  impact.forEach((v,j)=>{if(j===1&&slot==='GK')v=1.4;if(v>0){totals[j]+=r.quality*v;weights[j]+=v}});
  });
  let [attack,defence,creation,width,press]=totals.map((v,i)=>weights[i]?v/weights[i]:65);
  // Role balance changes the number of players contributing to each phase.
@@ -104,8 +113,9 @@ const intensities={Light:.65,Normal:1,Intense:1.4};
 function config(s){
  if(!s.development||s.development.version!==1){
   let legacy={Technical:'Playmaking',Physical:'Endurance',Recovery:'Recovery',Balanced:'Balanced'};
-  s.development={version:1,defaultPlan:legacy[s.training]||'Balanced',intensity:'Normal',players:{},roles:[],instructions:{width:'Standard',build:'Mixed',line:'Standard',transition:'Balanced'}};
+  s.development={version:1,defaultPlan:legacy[s.training]||'Balanced',intensity:'Normal',players:{},roles:[],playerInstructions:{},instructions:{width:'Standard',build:'Mixed',line:'Standard',transition:'Balanced'}};
  }
+ if(!s.development.playerInstructions)s.development.playerInstructions={};
  return s.development;
 }
 function targets(p){
@@ -121,6 +131,7 @@ function train(s,players,xi){
  let d=config(s),changes=[];
  for(let p of players){
   let {r,plan,intensity}=planFor(s,p),spec=plans[plan]||plans.Balanced,level=intensities[intensity]||1;
+  if(s.people?.holiday?.[p.id]>s.calendar.total){p.fitness=clamp((p.fitness??75)+12,55,100);continue}
   p.fitness=clamp((p.fitness??100)-(xi.includes(p.id)?5:1)+(plan==='Recovery'?8:2)-(level>1?2:0),55,100);
   if(plan==='Recovery')continue;
   let age=p.age<=21?1.3:p.age<=25?1.05:p.age<=29?.75:.45;

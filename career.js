@@ -8,10 +8,12 @@ function init(s){
  if(!s.calendar.total)s.calendar.total=0;
  if(s.calendar.year==null)s.calendar.year=2026;
  if(s.calendar.day==null)s.calendar.day=0;
- if(!s.people)s.people={mood:{},promise:{},holiday:{}};
+ if(!s.people)s.people={mood:{},promise:{},holiday:{},familiarity:{}};
  if(!s.people.mood)s.people.mood={};
  if(!s.people.promise)s.people.promise={};
  if(!s.people.holiday)s.people.holiday={};
+ if(!s.people.familiarity)s.people.familiarity={};
+ if(!s.people.injury)s.people.injury={};
  if(!s.inbox)s.inbox=[];
  if(!s.awards)s.awards={week:[],month:[],season:[],currentMonth:0};
  if(!s.seasonStats)s.seasonStats={};
@@ -32,15 +34,29 @@ function notice(s,text,type='update',p=null){
 const getPlayer=(s,id)=>Object.values(s.rosters).flat().find(p=>p.id===id);
 function topForWeek(results){
  let pool=results.flatMap(r=>r.performances||[]);
- const positions={GK:['GK'],CB:['CB'],FB:['FB'],DM:['DM'],CM:['CM'],AM:['AM'],W:['W'],ST:['ST']};
- let used=new Set(),selected=[];
- function best(slots,n){
-  let xs=pool.filter(x=>!used.has(x.id)&&slots.includes(x.role)).sort((a,b)=>b.rating-a.rating);
-  for(let x of xs.slice(0,n)){used.add(x.id);selected.push(x)}
+ const formations={
+  '4-3-3':['GK','FB','CB','CB','FB','DM','CM','CM','W','ST','W'],
+  '4-2-3-1':['GK','FB','CB','CB','FB','DM','CM','W','AM','W','ST'],
+  '4-4-2':['GK','FB','CB','CB','FB','W','CM','CM','W','ST','ST'],
+  '3-4-3':['GK','CB','CB','CB','FB','CM','CM','FB','W','ST','W']
+ };
+ let dev=window.TouchlineDevelopment,best=null;
+ for(let [formation,slots] of Object.entries(formations)){
+  let used=new Set(),selected=[];
+  for(let slot of slots){
+   let eligible=pool.filter(x=>!used.has(x.id)&&(slot==='GK'?x.role==='GK':x.role!=='GK'));
+   eligible.sort((a,b)=>{
+    let pa=getPlayer(s,a.id),pb=getPlayer(s,b.id);
+    let fitA=pa?(dev.positions(pa).has(slot)?1:dev.familiarity(pa,slot,s.people.familiarity?.[pa.id]?.[slot]||0)):.82;
+    let fitB=pb?(dev.positions(pb).has(slot)?1:dev.familiarity(pb,slot,s.people.familiarity?.[pb.id]?.[slot]||0)):.82;
+    return (b.rating+fitB*.18)-(a.rating+fitA*.18);
+   });
+   let p=eligible[0];if(p){used.add(p.id);selected.push({...p,slot})}
+  }
+  let score=selected.reduce((n,p)=>n+p.rating,0);
+  if(selected.length===11&&(!best||score>best.score))best={formation,players:selected,score};
  }
- best(positions.GK,1);best(['CB'],2);best(['FB'],2);best(['DM','CM'],3);best(['AM','W'],3);best(['ST'],2);
- while(selected.length<11){let x=pool.filter(p=>!used.has(p.id)).sort((a,b)=>b.rating-a.rating)[0];if(!x)break;used.add(x.id);selected.push(x)}
- return selected.sort((a,b)=>b.rating-a.rating);
+ return best||{formation:'4-3-3',players:pool.sort((a,b)=>b.rating-a.rating).slice(0,11).map(x=>({...x,slot:x.role})),score:0};
 }
 function generateRequest(s){
  if(s.inbox.filter(n=>n.status==='Open'&&n.type!=='update'&&n.type!=='award').length>=3)return;
@@ -64,8 +80,44 @@ function generateRequest(s){
   notice(s,candidate.name+' wants a private meeting. Their morale is '+Math.round(m)+' and they want to discuss their place in the squad.','meeting',candidate);
  }
 }
+function randomEvent(s){
+ let kinds=['board','injury','rumour','wonderkid'];
+ if(window.TouchlineMarket.windowOpen(s))kinds.push('rival');
+ let kind=kinds[Math.floor(Math.random()*kinds.length)],team=s.rosters[s.club]||[];
+ if(kind==='board'){
+  let amount=10+Math.floor(Math.random()*16),board=s.market.clubs[s.club];
+  board.budget+=amount;s.budget=board.budget;board.wageLimit+=Math.round(amount*2.2);s.managerTrust=clamp(s.managerTrust+3,20,99);
+  notice(s,'The board has released an additional €'+amount+'m for transfers after a strong run of results.','board');return;
+ }
+ if(kind==='injury'){
+  let starters=team.filter(p=>s.xi.includes(p.id));if(!starters.length)return;
+  let p=starters[Math.floor(Math.random()*starters.length)],days=14+Math.floor(Math.random()*29);
+  s.people.injury[p.id]={until:s.calendar.total+days,reason:['a muscle strain','an ankle knock','a training ground injury'][Math.floor(Math.random()*3)]};
+  p.fitness=Math.max(35,(p.fitness||70)-24);
+  notice(s,p.name+' suffered '+s.people.injury[p.id].reason+' and is expected to miss about '+days+' days.','injury',p);return;
+ }
+ if(kind==='rumour'){
+  let stars=team.filter(p=>p.ovr>=84).sort((a,b)=>b.ovr-a.ovr),p=stars[Math.floor(Math.random()*Math.min(4,stars.length))];
+  if(!p)return;
+  s.market.players[p.id].wantsMove=true;setMood(s,p.id,mood(s,p.id)-9);
+  notice(s,p.name+' is considering a move. Try to convince them to stay or acknowledge their transfer request.','departure',p);return;
+ }
+ if(kind==='rival'){
+  let stars=team.filter(p=>p.ovr>=77).sort((a,b)=>b.ovr-a.ovr),p=stars[Math.floor(Math.random()*Math.min(6,stars.length))];
+  if(p){window.TouchlineMarket.survey(s,s.club,p);notice(s,'A rival scout has made an unexpected approach for '+p.name+'. Check the offers screen.','rival',p)}return;
+ }
+ let roles=['GK','CB','FB','DM','CM','AM','W','ST'],role=roles[Math.floor(Math.random()*roles.length)],template=team.find(p=>p.role===role)||team.find(p=>p.role!=='GK');
+ let roster=window.FOOTBALL_DB.clubs.flatMap(c=>c.players),first=roster[Math.floor(Math.random()*roster.length)].name.split(' ')[0],last=roster[Math.floor(Math.random()*roster.length)].name.split(' ').at(-1),name=first+' '+last;
+ let used=new Set(Object.values(s.rosters).flat().map(p=>p.name));while(used.has(name))name=first+' '+last+' '+(Math.floor(Math.random()*90)+10);
+ let ovr=61+Math.floor(Math.random()*10),potential=Math.min(96,84+Math.floor(Math.random()*13)),attributes={...(template?.attributes||{})};
+ for(let key of Object.keys(attributes))attributes[key]=clamp(attributes[key]-8+Math.floor(Math.random()*9),42,ovr+9);
+ let p={id:'wonderkid-'+s.calendar.year+'-'+Math.random().toString(36).slice(2,8),name,age:16+Math.floor(Math.random()*4),position:role,role,ovr,potential,attributes,playstyles:['Academy prospect'],traits:['Eager to develop'],observed:{},source:'Club generated youth intake',sourceNote:'Fictional academy prospect created for this game.'};
+ s.rosters[s.club].push(p);window.TouchlineMarket.registerPlayer(s,p);setMood(s,p.id,79);
+ notice(s,'A new academy prospect, '+name+', has broken into the first team. Age '+p.age+' · '+role+' · potential '+potential+'.','wonderkid',p);
+}
 function applyReply(s,n,reply){
  if(!n||n.status!=='Open')return 'This conversation has already been answered.';
+ if(reply==='read'){n.status='Read';n.reply='Read';return 'Club update marked as read.'}
  let p=getPlayer(s,n.player);
  if(!p){n.status='Resolved';return 'The player has left the club.'}
  s.people.lastTalk=s.people.lastTalk||{};s.people.lastTalk[p.id]=s.calendar.total;n.status='Resolved';n.reply=reply;
@@ -86,19 +138,36 @@ function applyReply(s,n,reply){
   }
   setMood(s,p.id,mood(s,p.id)-15);s.market.players[p.id].wantsMove=true;return p.name+' will consider offers from other clubs after your refusal.';
  }
+ if(n.type==='departure'){
+  if(reply==='support'){delete s.market.players[p.id].wantsMove;setMood(s,p.id,mood(s,p.id)+12);return 'You convinced '+p.name+' to put the transfer request aside for now.'}
+  if(reply==='agree'){s.market.players[p.id].wantsMove=true;return p.name+' will be available for offers in the next transfer window.'}
+  setMood(s,p.id,mood(s,p.id)-8);return p.name+' remains unsettled and continues to consider a move.';
+ }
  if(reply==='support'){setMood(s,p.id,mood(s,p.id)+8);return 'The private meeting went well. '+p.name+' appreciated your support.'}
  setMood(s,p.id,mood(s,p.id)-5);return 'The conversation ended without an agreement.';
 }
 function afterRound(s,results){
- let wk=topForWeek(results);
- if(wk.length){let award={date:date(s),matchday:s.day,players:wk};s.awards.week.unshift(award);s.awards.week=s.awards.week.slice(0,48);
-  if(wk[0])notice(s,'Team of the Week announced. '+wk[0].name+' leads the selection with a '+wk[0].rating.toFixed(1)+' match rating.','award');
+ let teamWeek=topForWeek(results),wk=teamWeek.players;
+ if(wk.length){let award={date:date(s),matchday:s.day,formation:teamWeek.formation,players:wk};s.awards.week.unshift(award);s.awards.week=s.awards.week.slice(0,48);
+  if(wk[0])notice(s,'Team of the Week in '+teamWeek.formation+' announced. '+wk[0].name+' leads the selection with a '+wk[0].rating.toFixed(1)+' match rating.','award');
  }
  let from=s.calendar.total;
  for(let r of results)for(let perf of r.performances||[]){
   s.recentRatings.push({...perf,date:s.calendar.total+7});
   let state=s.seasonStats[perf.id]||(s.seasonStats[perf.id]={apps:0,goals:0,totalRating:0,awards:0});
   state.apps++;state.goals+=perf.goals;state.totalRating+=perf.rating;
+  if(perf.club===s.club&&perf.role&&perf.role!=='GK'){
+   let p=getPlayer(s,perf.id);
+   if(p&&!window.TouchlineDevelopment.positions(p).has(perf.role)){
+    let map=s.people.familiarity[perf.id]||(s.people.familiarity[perf.id]={}),before=map[perf.role]||0;
+    map[perf.role]=Math.min(100,before+(perf.rating>=6.5?(perf.rating-5.5)*1.4:.2));
+    if(before<100&&map[perf.role]>=100){
+     p.trainedPositions=[...new Set([...(p.trainedPositions||[]),perf.role])];
+     p.position=[...new Set([...(p.position||'').split(','),perf.role])].filter(Boolean).join(',');
+     notice(s,p.name+' has adapted to playing '+perf.role+' after a run of solid appearances.','update',p);
+    }
+   }
+  }
  }
  s.recentRatings=s.recentRatings.filter(x=>x.date>=from-21);
  s.calendar.total+=7;s.calendar.day+=7;
@@ -108,6 +177,9 @@ function afterRound(s,results){
   let promise=s.people.promise[p.id];
   if(promise&&started.has(p.id))promise.until=Math.max(promise.until,s.calendar.total+7);
   if(s.people.holiday[p.id]>from)p.fitness=Math.min(100,(p.fitness||75)+10);
+  let injury=s.people.injury?.[p.id];
+  if(injury&&injury.until<=s.calendar.total){delete s.people.injury[p.id];notice(s,p.name+' has been cleared to return to training.','return',p)}
+  else if(injury)p.fitness=Math.min(100,(p.fitness||50)+2);
  }
  for(let a of wk){if(a.club===s.club){let st=s.seasonStats[a.id];if(st)st.awards=(st.awards||0)+1}}
  s.managerTrust=clamp(s.managerTrust+(results.some(r=>r.h===s.club||r.a===s.club)?(results.filter(r=>(r.h===s.club||r.a===s.club)&&((r.h===s.club?r.hg:r.ag)>(r.h===s.club?r.ag:r.hg))).length?1:-.4):0),20,99);
@@ -123,6 +195,7 @@ function afterRound(s,results){
    notice(s,player.name+' is your Player of the Month with a '+player.rating.toFixed(1)+' rating.','award',getPlayer(s,player.id));
   }
   generateRequest(s);
+  if(Math.random()<.68)randomEvent(s);
  }
  let promises=Object.entries(s.people.promise).filter(([id,p])=>p.until<=s.calendar.total&&!started.has(id));
  for(let [id] of promises){let p=getPlayer(s,id);if(p&&!s.inbox.some(n=>n.type==='ultimatum'&&n.player===id&&n.status==='Open'))notice(p.name+' says the club has not kept its playing-time promise. They have issued an ultimatum.','ultimatum',p)}
@@ -147,10 +220,17 @@ function seasonEnd(s){
  s.leagueChampion=null;
  // Close the playing year, move through summer and start the next campaign.
  s.calendar.total+=365-s.calendar.day;s.calendar.year++;s.calendar.day=0;s.day=0;s.awards.currentMonth=Math.floor(s.calendar.total/28);
+ for(let team of Object.values(s.rosters))for(let p of team)p.age=(p.age||18)+1;
  s.seasonStats={};
  s.table=Object.fromEntries(Object.keys(s.rosters).map(c=>[c,{p:0,w:0,d:0,l:0,gf:0,ga:0,pts:0}]));
  s.xi=s.xi.filter(id=>s.rosters[s.club].some(p=>p.id===id));
  return result;
 }
-return {init,date,mood,setMood,notice,applyReply,afterRound,seasonEnd,topForWeek};
+function advanceDays(s,n=1){
+ init(s);
+ for(let i=0;i<n;i++){s.calendar.total++;s.calendar.day++;if(s.calendar.day>=365){s.calendar.year++;s.calendar.day=0}}
+ for(let [id,injury] of Object.entries(s.people.injury||{}))if(injury.until<=s.calendar.total){delete s.people.injury[id];let p=getPlayer(s,id);if(p)notice(s,p.name+' has recovered and is available for training.','return',p)}
+ return date(s);
+}
+return {init,date,mood,setMood,notice,applyReply,afterRound,seasonEnd,topForWeek,advanceDays};
 })();
