@@ -96,6 +96,7 @@ function randomEvent(s){
   notice(s,'The board has released an additional €'+amount+'m for transfers after a strong run of results.','board');return;
  }
  if(kind==='injury'){
+  let physio=s.staff?.physio;if(physio?.focus==='Injury prevention'&&Math.random()<(physio.skill||0)/100*.45)return;
   let starters=team.filter(p=>s.xi.includes(p.id));if(!starters.length)return;
   let p=starters[Math.floor(Math.random()*starters.length)],days=14+Math.floor(Math.random()*29);
   s.people.injury[p.id]={until:s.calendar.total+days,reason:['a muscle strain','an ankle knock','a training ground injury'][Math.floor(Math.random()*3)]};
@@ -245,7 +246,7 @@ function seasonEnd(s){
 }
 function advanceDays(s,n=1){
  init(s);
- for(let i=0;i<n;i++){s.calendar.total++;s.calendar.day++;if(s.calendar.day>=365){s.calendar.year++;s.calendar.day=0}}
+ for(let i=0;i<n;i++){s.calendar.total++;s.calendar.day++;if(s.calendar.day>=365){s.calendar.year++;s.calendar.day=0}let physio=s.staff?.physio;if(physio)for(let injury of Object.values(s.people.injury||{}))injury.until-=Math.max(0,physio.skill||0)*.004+(physio.focus==='Recovery'?.15:physio.focus==='Injury prevention'?.06:0)}
  for(let [id,injury] of Object.entries(s.people.injury||{}))if(injury.until<=s.calendar.total){delete s.people.injury[id];let p=getPlayer(s,id);if(p)notice(s,p.name+' has recovered and is available for training.','return',p)}
  return date(s);
 }

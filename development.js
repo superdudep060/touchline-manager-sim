@@ -135,7 +135,7 @@ function train(s,players,xi){
   p.fitness=clamp((p.fitness??100)-(xi.includes(p.id)?5:1)+(plan==='Recovery'?8:2)-(level>1?2:0),55,100);
   if(plan==='Recovery')continue;
   let age=p.age<=21?1.3:p.age<=25?1.05:p.age<=29?.75:.45;
-  let rate=.32*level*age*(plan==='Retrain'?.65:1);
+  let staff=s.staff?.assistant,staffBonus=staff?.skill?staff.skill/100*.25:0;if(staff?.focus==='Technical coaching')staffBonus*=1.2;if(staff?.focus==='Tactical preparation')staffBonus*=.85;if(p.isYouth&&staff?.focus==='Youth development')staffBonus+=.35;let rate=.32*level*age*(plan==='Retrain'?.65:1)*(1+staffBonus);
   if(plan==='Retrain'&&r.target&&positionMap[r.target]&&!positions(p).has(r.target)){
    r.progress=clamp((r.progress||0)+2.8*level*age,0,100);
    if(r.progress>=100){
