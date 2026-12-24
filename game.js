@@ -356,6 +356,7 @@ function save(){try{localStorage.setItem(key,JSON.stringify(s))}catch(e){message
 try{let saved=JSON.parse(localStorage.getItem(key));if(saved?.version===1&&byName(saved.club)&&saved.rosters&&saved.table)s=saved}catch(e){}
 if(!s)fresh(clubs[0].name);
 career.init(s);
+if(!s.inbox.length&&s.day===0&&!(s.history||[]).length)career.notice(s,'Your new season is under way. Review the squad, set your tactical approach and prepare for the opening fixture.','update');
 fixtures=schedule(s.calendar.year-2026);
 if(s.ratingRevision!==window.FOOTBALL_DB.ratingRevision){const updated=new Map(clubs.flatMap(c=>c.players).map(p=>[p.id,p]));for(const list of Object.values(s.rosters))for(const p of list){let n=updated.get(p.id);if(n){let fitness=p.fitness;Object.assign(p,JSON.parse(JSON.stringify(n)));p.fitness=fitness}}s.ratingRevision=window.FOOTBALL_DB.ratingRevision;save();}
 if(!s.market){market.init(s,clubs,true);market.catchup(s,simulate);save()}
