@@ -40,4 +40,4 @@ The individual FotMob source links are included in data.js. Club names are used 
 
 ## Account setup
 
-Firebase Console access was unavailable during this release, so account syncing ships prepared but disabled until the owner connects a Firebase project. Follow [firebase-setup.md](firebase-setup.md), put the project's public Web app settings in `firebase-config.js`, and deploy [firestore.rules](firestore.rules). The rules let each signed-in user access only their own career document. Until then, careers continue to save locally in the browser.
+Email/Password accounts and Firestore career sync are connected to the `touchline-manager-sim` Firebase project. Firestore rules allow each signed-in user to access only their own career document. The Firebase project uses the no-cost Spark plan and is hosted separately from the GitHub Pages game. Setup and recovery notes are in [firebase-setup.md](firebase-setup.md).
