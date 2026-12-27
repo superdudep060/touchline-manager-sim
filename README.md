@@ -1,4 +1,4 @@
-# Touchline Manager
+# Touchline Manager · v3.0
 
 An independent, playable football management prototype. Choose one of 20 clubs, select a starting eleven and player roles, set tactical instructions, manage the dressing room, and play recurring seasons in a cross-league exhibition competition.
 
@@ -18,6 +18,11 @@ Open index.html in a modern browser or visit the GitHub Pages deployment. No ins
 - Transfer market, budgets and player movement
 - Individual training plans, position retraining, fitness recovery and attribute trade-offs
 - Local career saves and portable exports
+- Manager accounts with email sign-in, password reset and private Firestore career sync (requires the Firebase project setup below)
+- Personality-driven player press conferences, club events and expanded AI transfer activity
+- AI team shapes, tactical responses and match substitutions
+- Six grouped attribute panels and a mobile-friendly navigation bar
+- Visible day-by-day progression to the next calendar event, with daily actions consuming the action budget
 
 ## Data and scope
 
@@ -32,3 +37,7 @@ Sources
 - https://www.fotmob.com/
 
 The individual FotMob source links are included in data.js. Club names are used for identification. This is an unofficial fan prototype.
+
+## Account setup
+
+Firebase Console access was unavailable during this release, so account syncing ships prepared but disabled until the owner connects a Firebase project. Follow [firebase-setup.md](firebase-setup.md), put the project's public Web app settings in `firebase-config.js`, and deploy [firestore.rules](firestore.rules). The rules let each signed-in user access only their own career document. Until then, careers continue to save locally in the browser.

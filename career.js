@@ -3,6 +3,9 @@ window.TouchlineCareer=(function(){
 'use strict';
 const clamp=(n,a,b)=>Math.max(a,Math.min(b,n));
 const value=x=>Math.round(x*10)/10;
+const personalityTypes=[['Professional',28,35,88],['Ambitious',52,58,70],['Loyal',18,33,76],['Temperamental',72,68,46],['Leader',56,55,82],['Arrogant',90,84,44]];
+function personalityFor(p){if(p.personality?.type)return p.personality;let h=[...String(p.id||p.name)].reduce((n,c)=>(n*31+c.charCodeAt(0))>>>0,7),base=personalityTypes[h%personalityTypes.length];return p.personality={type:base[0],publicity:Math.min(99,Math.max(5,base[1]+h%13-6)),assertiveness:Math.min(99,Math.max(5,base[2]+(h>>>4)%13-6)),professionalism:Math.min(99,Math.max(5,base[3]+(h>>>8)%13-6)),ambition:Math.min(99,Math.max(5,(base[0]==='Ambitious'?76:48)+(h>>>12)%25-12))}}
+
 function init(s){
  if(!s.calendar)s.calendar={year:2026,day:0,total:0};
  if(!s.calendar.total)s.calendar.total=0;
@@ -24,6 +27,10 @@ function init(s){
   if(!Number.isFinite(p.minutes))p.minutes=0;
  }
  if(!s.recentRatings)s.recentRatings=[];
+ for(let p of Object.values(s.rosters||{}).flat())personalityFor(p);
+ for(let p of s.academy?.players||[])personalityFor(p);
+ if(!s.eventCooldown)s.eventCooldown={};
+ if(!s.media)s.media={pressure:0,journalistTrust:50,history:[]};if(!s.media.history)s.media.history=[];
  if(!Number.isFinite(s.managerTrust))s.managerTrust=68;
  return s;
 }
@@ -37,7 +44,7 @@ function notice(s,text,type='update',p=null){
  let entry={id:'n'+s.calendar.total+'-'+Math.random().toString(36).slice(2,8),date:date(s),type,player:p?.id||null,name:p?.name||null,text,status:'Open'};
  s.inbox.unshift(entry);s.inbox=s.inbox.slice(0,80);return entry;
 }
-const getPlayer=(s,id)=>Object.values(s.rosters).flat().find(p=>p.id===id);
+const getPlayer=(s,id)=>Object.values(s.rosters).flat().find(p=>p.id===id)||(s.academy?.players||[]).find(p=>p.id===id);
 function topForWeek(results){
  let pool=results.flatMap(r=>r.performances||[]);
  const formations={
@@ -66,28 +73,22 @@ function topForWeek(results){
 }
 function generateRequest(s){
  if(s.inbox.filter(n=>n.status==='Open'&&n.type!=='update'&&n.type!=='award').length>=3)return;
- let eligible=Object.values(s.rosters[s.club]||[]).filter(p=>{
-  if(s.people.holiday[p.id]>s.calendar.total)return false;
-  let last=s.people.lastTalk?.[p.id]??-50;
-  return s.calendar.total-last>=25;
- });
- if(!eligible.length)return;
- let starters=new Set(s.xi),bench=eligible.filter(p=>p.ovr>=78&&!starters.has(p.id)&&p.role!=='GK');
- let candidate=bench.length?bench.sort((a,b)=>b.ovr-a.ovr)[Math.floor(Math.random()*Math.min(4,bench.length))]:eligible[Math.floor(Math.random()*eligible.length)];
- let promise=s.people.promise[candidate.id],m=mood(s,candidate.id);
- if(promise&&promise.until<=s.calendar.total&&!starters.has(candidate.id)){
-  delete s.people.promise[candidate.id];
-  notice(s,candidate.name+' says the promised playing time has not arrived. They want a clear decision about their future.','ultimatum',candidate);
- }else if(bench.length&&Math.random()<.55){
-  notice(s,candidate.name+' is concerned about their playing time and asks what role they have in your plans.','playing-time',candidate);
- }else if(Math.random()<.48){
-  notice(s,candidate.name+' asks for a short break to recover and spend time with family.','holiday',candidate);
- }else{
-  notice(s,candidate.name+' wants a private meeting. Their morale is '+Math.round(m)+' and they want to discuss their place in the squad.','meeting',candidate);
- }
+ let eligible=Object.values(s.rosters[s.club]||[]).filter(p=>s.people.holiday[p.id]<=s.calendar.total&&(s.calendar.total-(s.people.lastTalk?.[p.id]??-50)>=25));if(!eligible.length)return;
+ let starters=new Set(s.xi),bench=eligible.filter(p=>p.ovr>=78&&!starters.has(p.id)&&p.role!=='GK'),candidate=bench.length?bench.sort((a,b)=>b.ovr-a.ovr)[Math.floor(Math.random()*Math.min(4,bench.length))]:eligible[Math.floor(Math.random()*eligible.length)],promise=s.people.promise[candidate.id],m=mood(s,candidate.id),persona=personalityFor(candidate),x=s.market.players[candidate.id];
+ let issue=promise&&promise.until<=s.calendar.total&&!starters.has(candidate.id)?'ultimatum':x?.wantsMove||m<42?'transfer':candidate.age>=34&&Math.random()<.18?'retirement':bench.length?'playing-time':Math.random()<.45?'position':'wellbeing';
+ let publicMove=persona.publicity>=68&&persona.assertiveness>=62&&Math.random()<.72;
+ if(publicMove){let copy={ultimatum:'has taken their playing-time ultimatum to the media',transfer:'has publicly stated they want a move',retirement:'has called a press conference to announce they are considering retirement', 'playing-time':'has criticised their lack of minutes in a press conference',position:'has publicly asked to be used in a different position',wellbeing:'has spoken publicly about their treatment at the club'}[issue];let n=notice(s,candidate.name+' '+copy+'. Their '+persona.type.toLowerCase()+' personality makes a direct public response more likely than a private approach.','player-press',candidate);n.issue=issue;n.publicity=persona.publicity;n.personality=persona.type;return}
+ if(issue==='ultimatum'){delete s.people.promise[candidate.id];notice(s,candidate.name+' says the playing-time promise has not arrived and asks for a clear decision about their future.','ultimatum',candidate)}
+ else if(issue==='transfer')notice(s,candidate.name+' asked to speak privately about their future and possible transfer.','departure',candidate);
+ else if(issue==='retirement')notice(s,candidate.name+' wants to discuss whether they should continue playing next season.','meeting',candidate);
+ else if(issue==='playing-time')notice(s,candidate.name+' is concerned about playing time and asks what role they have in your plans.','playing-time',candidate);
+ else if(issue==='position')notice(s,candidate.name+' would like to discuss a different position and training plan.','meeting',candidate);
+ else if(issue==='wellbeing'&&Math.random()<.4)notice(s,candidate.name+' asks for a short break to recover and spend time with family.','holiday',candidate);
+ else notice(s,candidate.name+' wants a private meeting about their place in the squad. Morale is '+Math.round(m)+'.','meeting',candidate);
 }
 function randomEvent(s){
- let kinds=['board','injury','rumour','wonderkid'];
+ let kinds=['board','injury','rumour','wonderkid','conflict','sponsor','contract'];
+ let played=s.table[s.club]?.p||0,rank=Object.entries(s.table||{}).sort((a,b)=>b[1].pts-a[1].pts).findIndex(([c])=>c===s.club)+1;if(played>=6&&(s.managerTrust<54||rank>Object.keys(s.table).length*.65))kinds.push('fans');
  if(window.TouchlineMarket.windowOpen(s))kinds.push('rival');
  let kind=kinds[Math.floor(Math.random()*kinds.length)],team=s.rosters[s.club]||[];
  if(kind==='board'){
@@ -95,6 +96,10 @@ function randomEvent(s){
   board.budget+=amount;s.budget=board.budget;board.wageLimit+=Math.round(amount*2.2);s.managerTrust=clamp(s.managerTrust+3,20,99);
   notice(s,'The board has released an additional €'+amount+'m for transfers after a strong run of results.','board');return;
  }
+ if(kind==='conflict'){let low=team.slice().sort((a,b)=>mood(s,a.id)-mood(s,b.id)).slice(0,2);if(low.length<2)return;low.forEach(p=>setMood(s,p.id,mood(s,p.id)-7));notice(s,low[0].name+' and '+low[1].name+' clashed during training. Both players’ morale has fallen.','meeting',low[0]);return}
+ if(kind==='sponsor'){let board=s.market.clubs[s.club],delta=s.managerTrust<48?-8:6;board.budget=Math.max(0,board.budget+delta);s.budget=board.budget;notice(s,delta>0?'A local sponsor added €6m after the club’s positive results.':'A sponsor reduced support by €8m after a run of poor results.','board');return}
+ if(kind==='contract'){let p=team.filter(p=>p.ovr>=78&&(s.market.players[p.id]?.years||4)<1.5).sort((a,b)=>b.ovr-a.ovr)[0];if(!p)return;s.market.players[p.id].wantsMove=true;notice(s,p.name+' has asked for an improved contract before the final year. Their agent says other clubs are monitoring the situation.','ultimatum',p);return}
+ if(kind==='fans'){s.managerTrust=clamp(s.managerTrust-2,20,99);for(let p of team.filter(p=>s.xi.includes(p.id)))setMood(s,p.id,mood(s,p.id)-2);notice(s,'Supporters protested after '+played+' league matches with the club in '+rank+' place. Board confidence and squad morale have dipped slightly.','board');return}
  if(kind==='injury'){
   let physio=s.staff?.physio;if(physio?.focus==='Injury prevention'&&Math.random()<(physio.skill||0)/100*.45)return;
   let starters=team.filter(p=>s.xi.includes(p.id));if(!starters.length)return;
@@ -119,7 +124,7 @@ function randomEvent(s){
  let ovr=61+Math.floor(Math.random()*10),potential=Math.min(96,84+Math.floor(Math.random()*13)),attributes={...(template?.attributes||{})};
  for(let key of Object.keys(attributes))attributes[key]=clamp(attributes[key]-8+Math.floor(Math.random()*9),42,ovr+9);
  let p={id:'wonderkid-'+s.calendar.year+'-'+Math.random().toString(36).slice(2,8),name,age:16+Math.floor(Math.random()*4),position:role,role,ovr,potential,attributes,playstyles:['Academy prospect'],traits:['Eager to develop'],observed:{},source:'Club generated youth intake',sourceNote:'Fictional academy prospect created for this game.'};
- s.rosters[s.club].push(p);window.TouchlineMarket.registerPlayer(s,p);setMood(s,p.id,79);
+ personalityFor(p);s.rosters[s.club].push(p);window.TouchlineMarket.registerPlayer(s,p);setMood(s,p.id,79);
  notice(s,'A new academy prospect, '+name+', has broken into the first team. Age '+p.age+' · '+role+' · potential '+potential+'.','wonderkid',p);
 }
 function applyReply(s,n,reply){
@@ -128,6 +133,7 @@ function applyReply(s,n,reply){
  let p=getPlayer(s,n.player);
  if(!p){n.status='Resolved';return 'The player has left the club.'}
  s.people.lastTalk=s.people.lastTalk||{};s.people.lastTalk[p.id]=s.calendar.total;n.status='Resolved';n.reply=reply;
+ if(n.type==='player-press'){let issue=n.issue||'wellbeing',x=s.market.players[p.id];if(reply==='private'){notice(s,p.name+' agreed to continue the discussion privately after their press conference.','meeting',p);setMood(s,p.id,mood(s,p.id)+2);return 'You moved the public issue into a private meeting.'}if(reply==='support'){setMood(s,p.id,mood(s,p.id)+8);if(issue==='transfer')x.wantsMove=false;return 'You publicly supported '+p.name+' and lowered the temperature around the story.'}if(reply==='delay'&&issue==='retirement'){setMood(s,p.id,mood(s,p.id)+5);return 'You asked '+p.name+' to postpone a retirement decision until the end of the season.'}if(reply==='accept-retirement'&&issue==='retirement'){let team=s.rosters[s.club],i=team.findIndex(q=>q.id===p.id);if(i>=0)team.splice(i,1);s.xi=s.xi.filter(id=>id!==p.id);s.retiredPlayers||=[];s.retiredPlayers.push({id:p.id,name:p.name,club:s.club,date:date(s),age:p.age,reason:'Announced retirement'});return p.name+' has retired. Their career record has been added to club history.'}if(issue==='transfer'||issue==='ultimatum')x.wantsMove=true;setMood(s,p.id,mood(s,p.id)-9);s.managerTrust=clamp(s.managerTrust-1,20,99);return 'Your public response disappointed '+p.name+' and raised the pressure around the issue.'}
  if(n.type==='playing-time'){
   if(reply==='promise'){s.people.promise[p.id]={until:s.calendar.total+28};setMood(s,p.id,mood(s,p.id)+9);return 'You promised '+p.name+' regular opportunities over the next four weeks.'}
   if(reply==='explain'){setMood(s,p.id,mood(s,p.id)+3);return 'You explained the competition for places. '+p.name+' accepted the discussion.'}
@@ -154,6 +160,7 @@ function applyReply(s,n,reply){
  setMood(s,p.id,mood(s,p.id)-5);return 'The conversation ended without an agreement.';
 }
 function afterRound(s,results){
+ let userResult=results.find(r=>r.h===s.club||r.a===s.club);if(userResult){let gf=userResult.h===s.club?userResult.hg:userResult.ag,ga=userResult.h===s.club?userResult.ag:userResult.hg,scorers=(userResult.events||[]).filter(e=>e.kind==='Goal'&&e.club===s.club).map(e=>getPlayer(s,e.playerId)?.name).filter(Boolean),text=gf>ga?'Supporters celebrate a '+gf+'–'+ga+' win'+(scorers.length?' and praise '+[...new Set(scorers)].join(', '):'.'):gf<ga?'Supporters react to a '+gf+'–'+ga+' defeat and question the team’s response.':'Supporters call the '+gf+'–'+ga+' draw a missed opportunity.';let post=notice(s,text,'social');post.status='Read';post.score={for:gf,against:ga,scorers:[...new Set(scorers)]}}
  let teamWeek=topForWeek(results),wk=teamWeek.players;
  if(wk.length){let award={date:date(s),matchday:s.day,formation:teamWeek.formation,players:wk};s.awards.week.unshift(award);s.awards.week=s.awards.week.slice(0,48);
   if(wk[0])notice(s,'Team of the Week in '+teamWeek.formation+' announced. '+wk[0].name+' leads the selection with a '+wk[0].rating.toFixed(1)+' match rating.','award');
@@ -178,8 +185,7 @@ function afterRound(s,results){
   }
  }
  s.recentRatings=s.recentRatings.filter(x=>x.date>=from-21);
- s.calendar.total+=7;s.calendar.day+=7;
- if(s.calendar.day>=365){s.calendar.year++;s.calendar.day-=365}
+ advanceDays(s,7);
  let started=new Set(s.xi);
  for(let p of s.rosters[s.club]){
   let promise=s.people.promise[p.id];
@@ -250,5 +256,5 @@ function advanceDays(s,n=1){
  for(let [id,injury] of Object.entries(s.people.injury||{}))if(injury.until<=s.calendar.total){delete s.people.injury[id];let p=getPlayer(s,id);if(p)notice(s,p.name+' has recovered and is available for training.','return',p)}
  return date(s);
 }
-return {init,date,mood,setMood,notice,applyReply,afterRound,seasonEnd,topForWeek,advanceDays};
+return {init,date,mood,setMood,notice,applyReply,afterRound,seasonEnd,topForWeek,advanceDays,personalityFor};
 })();
