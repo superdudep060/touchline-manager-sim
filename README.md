@@ -1,4 +1,4 @@
-# Touchline Manager · v4.5
+# Touchline Manager · v4.6
 
 An independent football management game prototype. Choose a club from a ten-league world, manage the squad and finances, and play through domestic seasons.
 
@@ -19,7 +19,7 @@ Open `index.html` in a modern browser or use the GitHub Pages deployment. No bui
 - Domestic cups, league tables, dynamic club prestige, trophies, matchday finance, rolling three-season sustainability reviews and season rollover
 - Competition-aware domestic schedules and standings: 38-match seasons for 20-team leagues, 34-match seasons for 18-team leagues, league-specific head-to-head/goal/discipline tiebreaks, relegation places and recorded survival playoffs
 - MLS Eastern and Western conference tables, 34-match regular season, best-of-three first round, conference playoffs, MLS Cup and Supporters’ Shield
-- Simulated Champions League, Europa League and Conference League seasons with qualification, league phases and knockouts for European clubs
+- Simulated 36-team Champions League field across all ten leagues, allocated by squad strength, club prestige and European trophy history; Europa League and Conference League fields are selected from European leagues
 - Team of the Week, Player of the Month, Ballon d’Or and position awards
 - Player concerns, morale, promises, holidays, press conferences and manager reputation
 - Dressing-room hierarchy, captaincy, squad relationships, supporter polls and yellow-card suspensions
@@ -27,11 +27,11 @@ Open `index.html` in a modern browser or use the GitHub Pages deployment. No bui
 - Release clauses, sell-on clauses, takeover proposals and applications for other manager jobs
 - Scouting assignments, staff effects, youth intakes, position retraining and attribute development plans with trade-offs
 - Daily calendar progression, decision events and an action budget
-- Local career saves and portable exports, including season history and player development data
+- Compact local career saves and portable exports, including season history and player development data
 
 ## Data and scope
 
-The simulated career world is limited to the ten first divisions listed above. UEFA association strength informs the European group; Saudi Arabia, MLS and Brazil replace lower-ranked European leagues. European competitions include clubs from the seven European leagues in the game. MLS uses a 34-match regular-season schedule; its conference and playoff details are simplified. League and cup rules remain game models, and not every real qualification or registration rule is represented. The optional 2D match pitch is not included.
+The simulated career world is limited to the ten first divisions listed above. UEFA association strength informs the European group; Saudi Arabia, MLS and Brazil replace lower-ranked European leagues. The Champions League field draws 36 clubs across all ten leagues, including MLS, Saudi Arabia and Brazil. Each league receives places based on player strength, club prestige and European trophy history. The Europa League and Conference League draw from the seven European leagues. MLS uses a 34-match regular-season schedule; its conference and playoff details are simplified. League and cup rules remain game models, and not every real qualification or registration rule is represented. The optional 2D match pitch is not included.
 
 All 200 first-division club names and current listed squad players were researched from FotMob on 28 December 2026. Available current-season league statistics include playing time, rating, goals, assists, expected goals and assists, shooting, passing, chance creation, defensive actions, cards and goalkeeper data. Player identities, listed positions, ages and source URLs are recorded. Detailed in-game attributes, potential, playstyles, traits and tactical descriptions are scouting estimates. FotMob estimated transfer values are identified separately; existing Transfermarkt references remain attached to the previously researched player profiles.
 
