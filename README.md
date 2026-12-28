@@ -1,4 +1,4 @@
-# Touchline Manager · v4.4
+# Touchline Manager · v4.5
 
 An independent football management game prototype. Choose a club from a ten-league world, manage the squad and finances, and play through domestic seasons.
 
@@ -9,7 +9,7 @@ Open `index.html` in a modern browser or use the GitHub Pages deployment. No bui
 ## Features
 
 - Ten first-division leagues: England, Spain, Italy, Germany, France, Portugal, the Netherlands, Saudi Arabia, MLS and Brazil
-- Original club database plus generated clubs and fictional player squads where no researched squad data is available
+- Real first-division clubs and FotMob-listed squads for all 200 clubs across the ten selected leagues
 - Player profiles with shared-scale overall and potential, grouped attributes, playstyles, traits, personality and recorded season statistics
 - Detailed player dossier tabs for overview, 1–20 attribute groups, season and competition history, position familiarity, role suitability, scouting reports and two-player comparison; unscouted attributes remain ranges
 - Tactical formations, starting-eleven selection, player roles and duties, player/opposition instructions, user-selected set-piece takers, set-piece quality effects and training plans
@@ -33,7 +33,7 @@ Open `index.html` in a modern browser or use the GitHub Pages deployment. No bui
 
 The simulated career world is limited to the ten first divisions listed above. UEFA association strength informs the European group; Saudi Arabia, MLS and Brazil replace lower-ranked European leagues. European competitions include clubs from the seven European leagues in the game. MLS uses a 34-match regular-season schedule; its conference and playoff details are simplified. League and cup rules remain game models, and not every real qualification or registration rule is represented. The optional 2D match pitch is not included.
 
-Player and club profiles from the original database retain their cited FotMob source pages and Transfermarkt value references where available. Generated rosters and game attributes are identified as fictional or estimates. The game does not claim generated player data is a real club squad.
+All 200 first-division club names and current listed squad players were researched from FotMob on 28 December 2026. Available current-season league statistics include playing time, rating, goals, assists, expected goals and assists, shooting, passing, chance creation, defensive actions, cards and goalkeeper data. Player identities, listed positions, ages and source URLs are recorded. Detailed in-game attributes, potential, playstyles, traits and tactical descriptions are scouting estimates. FotMob estimated transfer values are identified separately; existing Transfermarkt references remain attached to the previously researched player profiles.
 
 Sources:
 
