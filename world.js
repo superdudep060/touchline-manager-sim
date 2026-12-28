@@ -49,15 +49,17 @@ function championsLeagueField(s,clubs){
  for(const season of eu.history||[])for(const cup of season.competitions||[]){const winner=clubs.find(c=>c.name===cup.winner);if(!winner)continue;const t=trophies[winner.leagueId];if(!t)continue;if(cup.name==='Champions League')t.champions++;else if(cup.name==='Europa League')t.europa++;else if(cup.name==='Conference League')t.conference++}
  for(const league of leagues){
   let teams=clubs.filter(c=>c.leagueId===league.id&&(s.world.teams[c.name]?.tier||c.tier||1)===1),ranked=rankTable(teams,s);
-  if(ranked.every(c=>!(s.table[c.name]?.p)))ranked=ranked.slice().sort((a,b)=>teamStrength(s,b)-teamStrength(s,a)||(s.market?.clubs[b]?.prestige||s.world.teams[b]?.prestige||65)-(s.market?.clubs[a]?.prestige||s.world.teams[a]?.prestige||65));
+  if(ranked.every(c=>!(s.table[c.name]?.p)))ranked=ranked.slice().sort((a,b)=>teamStrength(s,b.name)-teamStrength(s,a.name)||(s.market?.clubs[b.name]?.prestige||s.world.teams[b.name]?.prestige||65)-(s.market?.clubs[a.name]?.prestige||s.world.teams[a.name]?.prestige||65));
   const top=ranked.slice(0,8),playerStrength=top.length?top.reduce((n,c)=>n+teamStrength(s,c.name),0)/top.length:55;
   const clubPrestige=top.length?top.reduce((n,c)=>n+(s.market?.clubs[c.name]?.prestige||s.world.teams[c.name]?.prestige||65),0)/top.length:55;
   const trophy=trophies[league.id],historicEuropeanHonours={eng:94,esp:100,ita:90,ger:78,fra:55,por:59,ned:67,ksa:0,mls:0,bra:0}[league.id]||0,europeanTrophyScore=Math.min(100,historicEuropeanHonours+trophy.champions*12+trophy.europa*5+trophy.conference*3);
   const rating=Math.round(playerStrength*.55+clubPrestige*.30+europeanTrophyScore*.15);
   entries.push({league,ranked,rating,trophies:trophy,slots:1});
  }
- let remaining=26;
- while(remaining>0){let available=entries.filter(x=>x.slots<Math.min(x.rating<65?2:x.rating<70?4:x.rating<75?6:x.rating<80?8:12,x.ranked.length));if(!available.length)available=entries.filter(x=>x.slots<Math.min(12,x.ranked.length));if(!available.length)break;available.sort((a,b)=>b.rating/(b.slots+1)-a.rating/(a.slots+1)||a.league.id.localeCompare(b.league.id));available[0].slots++;remaining--}
+ // Places follow league rating rank (36 in total). Opening season ranks clubs by squad strength and prestige.
+ const score=c=>teamStrength(s,c.name)*.7+(s.market?.clubs[c.name]?.prestige||65)*.3,quota=[7,6,5,5,4,3,2,2,1,1];
+ if(clubs.every(c=>!(s.table[c.name]?.p)))for(const x of entries)x.ranked=x.ranked.slice().sort((a,b)=>score(b)-score(a));
+ entries.slice().sort((a,b)=>b.rating-a.rating||a.league.id.localeCompare(b.league.id)).forEach((x,i)=>x.slots=quota[i]);
  const representation=entries.map(x=>({leagueId:x.league.id,league:x.league.name,rating:x.rating,slots:x.slots,teams:x.ranked.slice(0,x.slots).map(c=>c.name)})).sort((a,b)=>b.rating-a.rating||a.league.localeCompare(b.league));
  const names=representation.flatMap(x=>x.teams).sort((a,b)=>teamStrength(s,b)-teamStrength(s,a)||(s.market?.clubs[b]?.prestige||s.world.teams[b]?.prestige||65)-(s.market?.clubs[a]?.prestige||s.world.teams[a]?.prestige||65));
  return {names,representation,ratings:Object.fromEntries(representation.map(x=>[x.leagueId,x.rating]))}

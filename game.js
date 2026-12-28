@@ -41,7 +41,7 @@ function init(s,clubs,existing=false){
   let wages=(s.rosters[c.name]||[]).reduce((n,p)=>n+m.players[p.id].wage,0);
   m.clubs[c.name].wageLimit=Math.round(wages*1.18+80);
  }
- let country=byName(s.club)?.country,seeded=clubs.filter(c=>c.country===country).slice().sort((a,b)=>m.clubs[b.name].prestige-m.clubs[a.name].prestige).map(c=>c.name);
+ let country=clubs.find(c=>c.name===s.club)?.country,seeded=clubs.filter(c=>c.country===country).slice().sort((a,b)=>m.clubs[b.name].prestige-m.clubs[a.name].prestige).map(c=>c.name);
  m.cup={remaining:seeded.slice(0,12),preliminary:seeded.slice(12),round:0,champion:null};
  s.market=m;s.budget=m.clubs[s.club].budget;
  addNews(s,'Transfer department ready. Published market values are starting estimates for this career.');
@@ -263,7 +263,7 @@ function cupRound(s,simulate,day=s.day){
 }
 function catchup(s,simulate){let weeks=window.TouchlineWorld?window.TouchlineWorld.schedule(0,window.TouchlineWorld.leagueClubs(s.club,s,clubs)).length:38;for(let day of [.08,.22,.4,.58,.76,.96].map(p=>Math.floor((weeks-1)*p)))if(day<=s.day)cupRound(s,simulate,day)}
 function nextSeason(s,clubs){
- let country=byName(s.club)?.country,ordered=clubs.filter(c=>c.country===country).slice().sort((a,b)=>(s.market.clubs[b.name]?.prestige||0)-(s.market.clubs[a.name]?.prestige||0));
+ let country=clubs.find(c=>c.name===s.club)?.country,ordered=clubs.filter(c=>c.country===country).slice().sort((a,b)=>(s.market.clubs[b.name]?.prestige||0)-(s.market.clubs[a.name]?.prestige||0));
  s.market.cup={remaining:ordered.slice(0,12).map(c=>c.name),preliminary:ordered.slice(12).map(c=>c.name),round:0,champion:null};
 }
 function advance(s,clubs,results,getXI,simulate){
@@ -395,6 +395,7 @@ if(!s.inbox.length&&s.day===0&&!(s.history||[]).length)career.notice(s,'Your new
 fixtures=schedule(s.calendar.year-2026,world.leagueClubs(s.club,s,clubs));
 if(s.rosterRevision!==window.FOOTBALL_DB.rosterRevision){reconcileCareerRosters(s,clubs);let field=world.championsLeagueField(s,clubs);s.world.competitions.europe.participants=field.names;s.world.competitions.europe.leagueRepresentation=field.representation;s.world.competitions.europe.leagueRatings=field.ratings;s.world.competitions.europe.initialFieldPending=true;s.world.competitions.europe.initialFieldSeason=s.calendar.year;s.rosterRevision=window.FOOTBALL_DB.rosterRevision;s.ratingRevision=window.FOOTBALL_DB.ratingRevision;save()}else if(s.ratingRevision!==window.FOOTBALL_DB.ratingRevision){const updated=new Map(clubs.flatMap(c=>c.players).map(p=>[p.id,p]));for(const list of Object.values(s.rosters))for(const p of list){let n=updated.get(p.id);if(n){let fitness=p.fitness;Object.assign(p,cloneCareerValue(n));p.fitness=fitness}}s.ratingRevision=window.FOOTBALL_DB.ratingRevision;save()}
 if(!s.market){market.init(s,clubs,true);market.catchup(s,simulate);save()}else market.init(s,clubs,true);
+if(s.world.competitions.europe?.initialFieldPending){const field=world.championsLeagueField(s,clubs),eu=s.world.competitions.europe;eu.participants=field.names;eu.leagueRepresentation=field.representation;eu.leagueRatings=field.ratings}
 market.notifyIncoming(s);save();
 function find(c,id){let p=squad(c).find(p=>p.id===id)||(c===s.club?s.academy?.players||[]:[]).find(p=>p.id===id);if(p&&c===s.club)career.personalityFor(p);return p}
 function rating(c){let ids=c===s.club?s.xi:selectXI(c,'4-3-3');let ps=ids.map(id=>find(c,id)).filter(Boolean);return ps.length?ps.reduce((n,p)=>n+ovr(p)*(0.83+0.17*p.fitness/100),0)/ps.length:65}
