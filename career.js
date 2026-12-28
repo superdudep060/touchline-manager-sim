@@ -3,8 +3,11 @@ window.TouchlineCareer=(function(){
 'use strict';
 const clamp=(n,a,b)=>Math.max(a,Math.min(b,n));
 const value=x=>Math.round(x*10)/10;
+const stableHash=x=>[...String(x||'')].reduce((n,c)=>(Math.imul(n,31)+c.charCodeAt(0))>>>0,19);
 const personalityTypes=[['Professional',28,35,88],['Ambitious',52,58,70],['Loyal',18,33,76],['Temperamental',72,68,46],['Leader',56,55,82],['Arrogant',90,84,44]];
-function personalityFor(p){if(p.personality?.type)return p.personality;let h=[...String(p.id||p.name)].reduce((n,c)=>(n*31+c.charCodeAt(0))>>>0,7),base=personalityTypes[h%personalityTypes.length];return p.personality={type:base[0],publicity:Math.min(99,Math.max(5,base[1]+h%13-6)),assertiveness:Math.min(99,Math.max(5,base[2]+(h>>>4)%13-6)),professionalism:Math.min(99,Math.max(5,base[3]+(h>>>8)%13-6)),ambition:Math.min(99,Math.max(5,(base[0]==='Ambitious'?76:48)+(h>>>12)%25-12))}}
+function personalityFor(p){if(!p)return null;if(!p.personality?.type){let h=[...String(p.id||p.name)].reduce((n,c)=>(n*31+c.charCodeAt(0))>>>0,7),base=personalityTypes[h%personalityTypes.length];p.personality={type:base[0],publicity:Math.min(99,Math.max(5,base[1]+h%13-6)),assertiveness:Math.min(99,Math.max(5,base[2]+(h>>>4)%13-6)),professionalism:Math.min(99,Math.max(5,base[3]+(h>>>8)%13-6)),ambition:Math.min(99,Math.max(5,(base[0]==='Ambitious'?76:48)+(h>>>12)%25-12))}}ensurePlayerModel(p);return p.personality}
+
+function ensurePlayerModel(p){if(!p||!p.id)return p;let h=stableHash(p.id),ovr=clamp(Math.round(Number(p.ovr)||40),35,99),potential=clamp(Math.round(Number(p.potential)||ovr),ovr,99);p.ovr=ovr;p.potential=potential;if(!Number.isFinite(p.hiddenPotential))p.hiddenPotential=clamp(potential+(h%9)-4,ovr,99);p.hiddenPotential=clamp(Math.round(p.hiddenPotential),ovr,99);p.currentAbility=ovr;p.consistency=Number.isFinite(p.consistency)?clamp(Math.round(p.consistency),1,20):10+h%10;p.bigMatchTemperament=Number.isFinite(p.bigMatchTemperament)?clamp(Math.round(p.bigMatchTemperament),1,20):8+((h>>>5)%11);p.injurySusceptibility=Number.isFinite(p.injurySusceptibility)?clamp(Math.round(p.injurySusceptibility),1,20):4+((h>>>9)%12);p.naturalFitness=Number.isFinite(p.naturalFitness)?clamp(Math.round(p.naturalFitness),1,20):10+((h>>>13)%8);p.attributeScale=p.attributeScale||'0-100';p.contract=p.contract&&typeof p.contract==='object'?p.contract:{};if(!Array.isArray(p.contract.clauses))p.contract.clauses=[];if(!Array.isArray(p.positionHistory))p.positionHistory=[];return p}
 
 function init(s){
  if(!s.calendar)s.calendar={year:2026,day:0,total:0};
@@ -32,8 +35,9 @@ function init(s){
   if(!Number.isFinite(p.minutes))p.minutes=0;
  }
  if(!s.recentRatings)s.recentRatings=[];
- for(let p of s.rosters?.[s.club]||[])personalityFor(p);
+ for(let team of Object.values(s.rosters||{}))for(let p of team)personalityFor(p);
  for(let p of s.academy?.players||[])personalityFor(p);
+ s.playerHistory||={};s.competitionStats||={};
  if(!s.eventCooldown)s.eventCooldown={};
  if(!s.media)s.media={pressure:0,journalistTrust:50,history:[]};if(!s.media.history)s.media.history=[];
  if(!Number.isFinite(s.managerTrust))s.managerTrust=68;
@@ -95,7 +99,7 @@ function randomEvent(s){
  let kinds=['board','injury','rumour','wonderkid','conflict','sponsor','contract','poll'];
  let played=s.table[s.club]?.p||0,rank=Object.entries(s.table||{}).sort((a,b)=>b[1].pts-a[1].pts).findIndex(([c])=>c===s.club)+1;if(played>=6&&(s.managerTrust<54||rank>Object.keys(s.table).length*.65))kinds.push('fans');
  if(window.TouchlineMarket.windowOpen(s))kinds.push('rival');
- let kind=kinds[Math.floor(Math.random()*kinds.length)],team=s.rosters[s.club]||[];
+ let cooldown=s.eventCooldown||(s.eventCooldown={}),available=kinds.filter(k=>(cooldown[k]||0)<=s.calendar.total);if(!available.length)return;let kind=available[Math.floor(Math.random()*available.length)],durations={board:70,injury:42,rumour:45,wonderkid:110,conflict:56,sponsor:84,contract:40,poll:56,fans:70,rival:35};cooldown[kind]=s.calendar.total+(durations[kind]||56);let team=s.rosters[s.club]||[];
  if(kind==='board'){
   let amount=10+Math.floor(Math.random()*16),board=s.market.clubs[s.club];
   board.budget+=amount;s.budget=board.budget;board.wageLimit+=Math.round(amount*2.2);s.managerTrust=clamp(s.managerTrust+3,20,99);
@@ -165,7 +169,7 @@ function applyReply(s,n,reply){
  if(reply==='support'){setMood(s,p.id,mood(s,p.id)+8);return 'The private meeting went well. '+p.name+' appreciated your support.'}
  setMood(s,p.id,mood(s,p.id)-5);return 'The conversation ended without an agreement.';
 }
-function afterRound(s,results){
+function afterRound(s,results,options={}){
  let userResult=results.find(r=>r.h===s.club||r.a===s.club);if(userResult){let gf=userResult.h===s.club?userResult.hg:userResult.ag,ga=userResult.h===s.club?userResult.ag:userResult.hg,scorers=(userResult.events||[]).filter(e=>e.kind==='Goal'&&e.club===s.club).map(e=>getPlayer(s,e.playerId)?.name).filter(Boolean),text=gf>ga?'Supporters celebrate a '+gf+'–'+ga+' win'+(scorers.length?' and praise '+[...new Set(scorers)].join(', '):'.'):gf<ga?'Supporters react to a '+gf+'–'+ga+' defeat and question the team’s response.':'Supporters call the '+gf+'–'+ga+' draw a missed opportunity.';let post=notice(s,text,'social');post.status='Read';post.score={for:gf,against:ga,scorers:[...new Set(scorers)]}}
  let teamWeek=topForWeek(results),wk=teamWeek.players;
  if(wk.length){let award={date:date(s),matchday:s.day,formation:teamWeek.formation,players:wk};s.awards.week.unshift(award);s.awards.week=s.awards.week.slice(0,48);
@@ -173,6 +177,7 @@ function afterRound(s,results){
  }
  let from=s.calendar.total;
  for(let r of results)for(let perf of r.performances||[]){
+  let competition=r.competition||options.competition||'League',cp=s.competitionStats||(s.competitionStats={}),byPlayer=cp[perf.id]||(cp[perf.id]={}),comp=byPlayer[competition]||(byPlayer[competition]={apps:0,minutes:0,goals:0,assists:0,shots:0,xG:0,xA:0,passes:0,completedPasses:0,tackles:0,interceptions:0,dribbles:0,keyPasses:0,yellowCards:0,totalRating:0});comp.apps++;comp.minutes+=perf.minutes||90;for(const k of ['goals','assists','shots','xG','xA','passes','tackles','interceptions','dribbles','keyPasses','yellowCards'])comp[k]=(comp[k]||0)+(perf[k]||0);comp.completedPasses=(comp.completedPasses||0)+Math.round((perf.passes||0)*(perf.passAccuracy||0)/100);comp.totalRating=(comp.totalRating||0)+(perf.rating||0);
   s.recentRatings.push({...perf,date:s.calendar.total+7});
   let state=s.seasonStats[perf.id]||(s.seasonStats[perf.id]={apps:0,goals:0,totalRating:0,awards:0});
   state.apps++;state.goals+=perf.goals||0;state.assists=(state.assists||0)+(perf.assists||0);state.shots=(state.shots||0)+(perf.shots||0);state.xG=(state.xG||0)+(perf.xG||0);state.xA=(state.xA||0)+(perf.xA||0);state.passes=(state.passes||0)+(perf.passes||0);state.completedPasses=(state.completedPasses||0)+Math.round((perf.passes||0)*(perf.passAccuracy||0)/100);state.tackles=(state.tackles||0)+(perf.tackles||0);state.interceptions=(state.interceptions||0)+(perf.interceptions||0);state.dribbles=(state.dribbles||0)+(perf.dribbles||0);state.keyPasses=(state.keyPasses||0)+(perf.keyPasses||0);state.yellowCards=(state.yellowCards||0)+(perf.yellowCards||0);state.minutes=(state.minutes||0)+(perf.minutes||90);state.totalRating+=perf.rating;
@@ -192,7 +197,7 @@ function afterRound(s,results){
   }
  }
  s.recentRatings=s.recentRatings.filter(x=>x.date>=from-21);
- advanceDays(s,7);
+ if(options.advanceCalendar!==false)advanceDays(s,7);
  let started=new Set(s.xi);
  for(let p of s.rosters[s.club]){
   let promise=s.people.promise[p.id];
@@ -246,6 +251,7 @@ function seasonEnd(s){
  }
  let result={season:s.calendar.year+'/'+String(s.calendar.year+1).slice(-2),date:date(s),ballon:ballon?{name:ballon.name,id:ballon.id,club:ballon.club,ovr:ballon.ovr,rating:ballon.avg.toFixed(1)}:null,positions:best,champion:s.leagueChampion||null};
  s.awards.season.unshift(result);s.awards.season=s.awards.season.slice(0,20);
+ for(const [club,roster] of Object.entries(s.rosters||{}))for(const p of roster){let st=s.seasonStats[p.id];if(!st)continue;let history=s.playerHistory[p.id]||(s.playerHistory[p.id]=[]);history.unshift({season:result.season,club,apps:st.apps||0,minutes:st.minutes||0,goals:st.goals||0,assists:st.assists||0,shots:st.shots||0,xG:st.xG||0,xA:st.xA||0,passes:st.passes||0,completedPasses:st.completedPasses||0,tackles:st.tackles||0,interceptions:st.interceptions||0,dribbles:st.dribbles||0,keyPasses:st.keyPasses||0,yellowCards:st.yellowCards||0,redCards:st.redCards||0,totalRating:st.totalRating||0,averageRating:st.apps?Number((st.totalRating/st.apps).toFixed(2)):0,awards:st.awards||0,competitions:JSON.parse(JSON.stringify(s.competitionStats?.[p.id]||{}))});s.playerHistory[p.id]=history.slice(0,20)}
  if(ballon)notice(s,'Ballon d’Or: '+ballon.name+' of '+ballon.club+' wins after a '+ballon.avg.toFixed(1)+' average rating and '+ballon.goals+' goals.','award',getPlayer(s,ballon.id));
  for(let p of best)notice(s,p.name+' ('+p.club+') named '+p.role+' of the season.','award',getPlayer(s,p.id));
  s.leagueChampion=null;
@@ -253,6 +259,7 @@ function seasonEnd(s){
  s.calendar.total+=365-s.calendar.day;s.calendar.year++;s.calendar.day=0;s.day=0;s.awards.currentMonth=Math.floor(s.calendar.total/28);
  for(let team of Object.values(s.rosters))for(let p of team)p.age=(p.age||18)+1;
  s.seasonStats={};
+ s.competitionStats={};
  s.table=Object.fromEntries(Object.keys(s.rosters).map(c=>[c,{p:0,w:0,d:0,l:0,gf:0,ga:0,pts:0}]));
  s.xi=s.xi.filter(id=>s.rosters[s.club].some(p=>p.id===id));
  return result;
@@ -263,5 +270,5 @@ function advanceDays(s,n=1){
  for(let [id,injury] of Object.entries(s.people.injury||{}))if(injury.until<=s.calendar.total){delete s.people.injury[id];let p=getPlayer(s,id);if(p)notice(s,p.name+' has recovered and is available for training.','return',p)}
  return date(s);
 }
-return {init,date,mood,setMood,notice,applyReply,afterRound,seasonEnd,topForWeek,advanceDays,personalityFor};
+return {init,date,mood,setMood,notice,applyReply,afterRound,seasonEnd,topForWeek,advanceDays,personalityFor,ensurePlayerModel};
 })();

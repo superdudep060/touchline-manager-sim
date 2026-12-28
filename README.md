@@ -1,4 +1,4 @@
-# Touchline Manager · v4.2
+# Touchline Manager · v4.3
 
 An independent football management game prototype. Choose a club from a ten-league world, manage the squad and finances, and play through domestic seasons.
 
@@ -11,10 +11,12 @@ Open `index.html` in a modern browser or use the GitHub Pages deployment. No bui
 - Ten first-division leagues: England, Spain, Italy, Germany, France, Portugal, the Netherlands, Saudi Arabia, MLS and Brazil
 - Original club database plus generated clubs and fictional player squads where no researched squad data is available
 - Player profiles with shared-scale overall and potential, grouped attributes, playstyles, traits, personality and recorded season statistics
-- Tactical formations, starting-eleven selection, player roles, duties, instructions, opposition analysis and training plans
+- Detailed player dossier tabs for overview, 1–20 attribute groups, season and competition history, position familiarity, role suitability, scouting reports and two-player comparison; unscouted attributes remain ranges
+- Tactical formations, starting-eleven selection, player roles and duties, player/opposition instructions, user-selected set-piece takers, set-piece quality effects and training plans
 - Minute-by-minute match simulation with pre-match, half-time and post-match talks, substitutions, speed controls, key-events mode, instant result and event-based match statistics
+- Opponent substitutions respond to fatigue, poor form, cards and score state; the Data Hub includes xG comparisons, player leaders, league baselines and shot locations recorded from match events
 - Matchday conditions that feed into match simulation, with visible weather and home-atmosphere effects
-- Domestic cups, league tables, dynamic club prestige, trophies, matchday finance and season rollover
+- Domestic cups, league tables, dynamic club prestige, trophies, matchday finance, rolling three-season sustainability reviews and season rollover
 - Simulated Champions League, Europa League and Conference League seasons with qualification, league phases and knockouts for European clubs
 - Team of the Week, Player of the Month, Ballon d’Or and position awards
 - Player concerns, morale, promises, holidays, press conferences and manager reputation
@@ -23,7 +25,7 @@ Open `index.html` in a modern browser or use the GitHub Pages deployment. No bui
 - Release clauses, sell-on clauses, takeover proposals and applications for other manager jobs
 - Scouting assignments, staff effects, youth intakes, position retraining and attribute development plans with trade-offs
 - Daily calendar progression, decision events and an action budget
-- Local career saves and portable exports
+- Local career saves and portable exports, including season history and player development data
 
 ## Data and scope
 

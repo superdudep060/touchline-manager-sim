@@ -66,7 +66,8 @@ function attr(p,k){return p.attributes?.[k]??p.ovr??70}
 function playerRole(p,slot,choice,form=6.7,learned=0){
  let r=getRole(slot,choice),d=dutyMods[r.duty],fit=familiarity(p,slot,learned);
  let skill=r.keys.reduce((n,k)=>n+attr(p,k),0)/r.keys.length;
- let quality=(skill*.72+(p.ovr||skill)*.28)*fit*clamp(1+(form-6.7)*.015,.96,1.04)*(.91+.09*(p.fitness??100)/100);
+ let naturalFitness=.94+clamp(p.naturalFitness??10,1,20)/20*.06;
+ let quality=(skill*.72+(p.ovr||skill)*.28)*fit*clamp(1+(form-6.7)*.015,.96,1.04)*(.91+.09*(p.fitness??100)/100)*naturalFitness;
  return {...r,fit,skill,quality,impact:r.mods.map((v,i)=>v*d[i])};
 }
 function team(players,slots,choices,form,instructions={},learned=()=>0){
@@ -113,9 +114,12 @@ const intensities={Light:.65,Normal:1,Intense:1.4};
 function config(s){
  if(!s.development||s.development.version!==1){
   let legacy={Technical:'Playmaking',Physical:'Endurance',Recovery:'Recovery',Balanced:'Balanced'};
-  s.development={version:1,defaultPlan:legacy[s.training]||'Balanced',intensity:'Normal',players:{},roles:[],playerInstructions:{},instructions:{width:'Standard',build:'Mixed',line:'Standard',transition:'Balanced'}};
+  s.development={version:1,defaultPlan:legacy[s.training]||'Balanced',intensity:'Normal',players:{},roles:[],playerInstructions:{},setPieces:{corners:null,freeKicks:null,penalties:null,throwIns:null},instructions:{width:'Standard',build:'Mixed',line:'Standard',transition:'Balanced'}};
  }
  if(!s.development.playerInstructions)s.development.playerInstructions={};
+ if(!s.development.setPieces)s.development.setPieces={corners:null,freeKicks:null,penalties:null,throwIns:null};
+ const setPieceSkills={corners:['SetPieces','Crossing'],freeKicks:['SetPieces','LongShots'],penalties:['Penalties'],throwIns:['LongThrows']},squad=s.rosters?.[s.club]||[];
+ for(const [key,skills] of Object.entries(setPieceSkills))if(!squad.some(p=>p.id===s.development.setPieces[key]))s.development.setPieces[key]=squad.slice().sort((a,b)=>skills.reduce((n,k)=>n+(b.attributes?.[k]??b.ovr),0)-skills.reduce((n,k)=>n+(a.attributes?.[k]??a.ovr),0))[0]?.id||null;
  return s.development;
 }
 function targets(p){
@@ -162,9 +166,12 @@ function train(s,players,xi){
    while(r.credits[key]>=1&&p.attributes[k]>35){p.attributes[k]--;r.credits[key]--;lost++}
   }
   r.ovrCredit=(r.ovrCredit||0)+(gained-lost)/12;
-  while(r.ovrCredit>=1&&p.ovr<p.potential){p.ovr++;r.ovrCredit--}
+  let ceiling=p.hiddenPotential||p.potential;
+  while(r.ovrCredit>=1&&p.ovr<ceiling){p.ovr++;r.ovrCredit--}
   while(r.ovrCredit<=-1&&p.ovr>40){p.ovr--;r.ovrCredit++}
-  if(p.ovr>=p.potential&&r.ovrCredit>0)r.ovrCredit=0;
+  if(p.ovr>=ceiling&&r.ovrCredit>0)r.ovrCredit=0;
+  if(gained&&p.ovr>=p.potential-1&&p.potential<ceiling){r.potentialCredit=(r.potentialCredit||0)+.18*level;if(r.potentialCredit>=1){p.potential++;r.potentialCredit--}}
+  p.currentAbility=p.ovr;
   if(gained||lost)changes.push(p.name+' · +'+gained+' / −'+lost+' attribute points');
  }
  d.lastChanges=changes;return changes;
