@@ -1,4 +1,4 @@
-# Touchline Manager · v4.3
+# Touchline Manager · v4.4
 
 An independent football management game prototype. Choose a club from a ten-league world, manage the squad and finances, and play through domestic seasons.
 
@@ -17,6 +17,8 @@ Open `index.html` in a modern browser or use the GitHub Pages deployment. No bui
 - Opponent substitutions respond to fatigue, poor form, cards and score state; the Data Hub includes xG comparisons, player leaders, league baselines and shot locations recorded from match events
 - Matchday conditions that feed into match simulation, with visible weather and home-atmosphere effects
 - Domestic cups, league tables, dynamic club prestige, trophies, matchday finance, rolling three-season sustainability reviews and season rollover
+- Competition-aware domestic schedules and standings: 38-match seasons for 20-team leagues, 34-match seasons for 18-team leagues, league-specific head-to-head/goal/discipline tiebreaks, relegation places and recorded survival playoffs
+- MLS Eastern and Western conference tables, 34-match regular season, best-of-three first round, conference playoffs, MLS Cup and Supporters’ Shield
 - Simulated Champions League, Europa League and Conference League seasons with qualification, league phases and knockouts for European clubs
 - Team of the Week, Player of the Month, Ballon d’Or and position awards
 - Player concerns, morale, promises, holidays, press conferences and manager reputation
