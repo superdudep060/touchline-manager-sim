@@ -54,7 +54,7 @@ function notice(s,text,type='update',p=null){
  s.inbox.unshift(entry);s.inbox=s.inbox.slice(0,80);return entry;
 }
 const getPlayer=(s,id)=>Object.values(s.rosters).flat().find(p=>p.id===id)||(s.academy?.players||[]).find(p=>p.id===id);
-function topForWeek(results){
+function topForWeek(results,s){
  let pool=results.flatMap(r=>r.performances||[]);
  const formations={
   '4-3-3':['GK','FB','CB','CB','FB','DM','CM','CM','W','ST','W'],
@@ -62,13 +62,14 @@ function topForWeek(results){
   '4-4-2':['GK','FB','CB','CB','FB','W','CM','CM','W','ST','ST'],
   '3-4-3':['GK','CB','CB','CB','FB','CM','CM','FB','W','ST','W']
  };
+ let byId=new Map(Object.values(s.rosters).flat().map(p=>[p.id,p]));
  let dev=window.TouchlineDevelopment,best=null;
  for(let [formation,slots] of Object.entries(formations)){
   let used=new Set(),selected=[];
   for(let slot of slots){
    let eligible=pool.filter(x=>!used.has(x.id)&&(slot==='GK'?x.role==='GK':x.role!=='GK'));
    eligible.sort((a,b)=>{
-    let pa=getPlayer(s,a.id),pb=getPlayer(s,b.id);
+    let pa=byId.get(a.id),pb=byId.get(b.id);
     let fitA=pa?(dev.positions(pa).has(slot)?1:dev.familiarity(pa,slot,s.people.familiarity?.[pa.id]?.[slot]||0)):.82;
     let fitB=pb?(dev.positions(pb).has(slot)?1:dev.familiarity(pb,slot,s.people.familiarity?.[pb.id]?.[slot]||0)):.82;
     return (b.rating+fitB*.18)-(a.rating+fitA*.18);
@@ -171,7 +172,7 @@ function applyReply(s,n,reply){
 }
 function afterRound(s,results,options={}){
  let userResult=results.find(r=>r.h===s.club||r.a===s.club);if(userResult){let gf=userResult.h===s.club?userResult.hg:userResult.ag,ga=userResult.h===s.club?userResult.ag:userResult.hg,scorers=(userResult.events||[]).filter(e=>e.kind==='Goal'&&e.club===s.club).map(e=>getPlayer(s,e.playerId)?.name).filter(Boolean),text=gf>ga?'Supporters celebrate a '+gf+'–'+ga+' win'+(scorers.length?' and praise '+[...new Set(scorers)].join(', '):'.'):gf<ga?'Supporters react to a '+gf+'–'+ga+' defeat and question the team’s response.':'Supporters call the '+gf+'–'+ga+' draw a missed opportunity.';let post=notice(s,text,'social');post.status='Read';post.score={for:gf,against:ga,scorers:[...new Set(scorers)]}}
- let teamWeek=topForWeek(results),wk=teamWeek.players;
+ let teamWeek=topForWeek(results,s),wk=teamWeek.players;
  if(wk.length){let award={date:date(s),matchday:s.day,formation:teamWeek.formation,players:wk};s.awards.week.unshift(award);s.awards.week=s.awards.week.slice(0,48);
   if(wk[0])notice(s,'Team of the Week in '+teamWeek.formation+' announced. '+wk[0].name+' leads the selection with a '+wk[0].rating.toFixed(1)+' match rating.','award');
  }
