@@ -17,6 +17,11 @@ function init(s){
  if(!s.people.holiday)s.people.holiday={};
  if(!s.people.familiarity)s.people.familiarity={};
  if(!s.people.injury)s.people.injury={};
+ if(!s.people.suspension)s.people.suspension={};
+ if(!s.people.relationships)s.people.relationships={};
+ if(!s.people.groups)s.people.groups={};
+ if(!s.people.reasons)s.people.reasons={};
+ let squad=s.rosters?.[s.club]||[];if(squad.length){let leaders=squad.slice().sort((a,b)=>((b.ovr||0)+(b.age||18)*.35+(personalityFor(b).professionalism||50)*.08)-((a.ovr||0)+(a.age||18)*.35+(personalityFor(a).professionalism||50)*.08));s.people.captain=s.people.captain&&squad.some(p=>p.id===s.people.captain)?s.people.captain:leaders[0]?.id;s.people.viceCaptain=s.people.viceCaptain&&squad.some(p=>p.id===s.people.viceCaptain)?s.people.viceCaptain:leaders[1]?.id;for(const p of squad){let tier=p.id===s.people.captain?'Captain':p.id===s.people.viceCaptain?'Vice-captain':p.age<21?'Youngster':p.ovr>=82?'Team leader':p.ovr>=77?'Influential':'Squad member';s.people.groups[p.id]||=tier;s.people.reasons[p.id]||={playingTime:s.xi?.includes(p.id)?'Regular selection':'Competing for a place',training:'No current concern',treatment:'No current concern',club:'No current concern',management:'No current concern'};for(const q of squad)if(p.id<q.id){let key=[p.id,q.id].sort().join('|'),seed=[...key].reduce((n,c)=>(n*31+c.charCodeAt(0))>>>0,7);s.people.relationships[key]??={score:seed%61+20,type:seed%9===0?'Rivalry':seed%3===0?'Friendship':'Professional'};}}}
  if(!s.inbox)s.inbox=[];
  if(!s.awards)s.awards={week:[],month:[],season:[],currentMonth:0};
  if(!s.seasonStats)s.seasonStats={};
@@ -27,7 +32,7 @@ function init(s){
   if(!Number.isFinite(p.minutes))p.minutes=0;
  }
  if(!s.recentRatings)s.recentRatings=[];
- for(let p of Object.values(s.rosters||{}).flat())personalityFor(p);
+ for(let p of s.rosters?.[s.club]||[])personalityFor(p);
  for(let p of s.academy?.players||[])personalityFor(p);
  if(!s.eventCooldown)s.eventCooldown={};
  if(!s.media)s.media={pressure:0,journalistTrust:50,history:[]};if(!s.media.history)s.media.history=[];
@@ -87,7 +92,7 @@ function generateRequest(s){
  else notice(s,candidate.name+' wants a private meeting about their place in the squad. Morale is '+Math.round(m)+'.','meeting',candidate);
 }
 function randomEvent(s){
- let kinds=['board','injury','rumour','wonderkid','conflict','sponsor','contract'];
+ let kinds=['board','injury','rumour','wonderkid','conflict','sponsor','contract','poll'];
  let played=s.table[s.club]?.p||0,rank=Object.entries(s.table||{}).sort((a,b)=>b[1].pts-a[1].pts).findIndex(([c])=>c===s.club)+1;if(played>=6&&(s.managerTrust<54||rank>Object.keys(s.table).length*.65))kinds.push('fans');
  if(window.TouchlineMarket.windowOpen(s))kinds.push('rival');
  let kind=kinds[Math.floor(Math.random()*kinds.length)],team=s.rosters[s.club]||[];
@@ -96,6 +101,7 @@ function randomEvent(s){
   board.budget+=amount;s.budget=board.budget;board.wageLimit+=Math.round(amount*2.2);s.managerTrust=clamp(s.managerTrust+3,20,99);
   notice(s,'The board has released an additional €'+amount+'m for transfers after a strong run of results.','board');return;
  }
+ if(kind==='poll'){let prompts=['Which player should lead the line next match?','Should the club prioritise youth or experience this season?','Which tactical identity do supporters want to see?'],choices=[['Start the leading scorer','Give the academy striker a chance'],['Invest in young players','Sign an experienced starter'],['Press high and take risks','Defend compactly and counter']];s.media.polls||=[];let index=Math.floor(Math.random()*prompts.length),options=choices[index],winner=options[Math.random()<.5?0:1];s.media.polls.unshift({date:date(s),question:prompts[index],options,votes:4000+Math.floor(Math.random()*8000),winner,source:'Supporter forum'});s.media.polls=s.media.polls.slice(0,12);notice(s,'Supporters opened a poll: “'+prompts[index]+'” Early votes favour “'+winner+'”.','social');return}
  if(kind==='conflict'){let low=team.slice().sort((a,b)=>mood(s,a.id)-mood(s,b.id)).slice(0,2);if(low.length<2)return;low.forEach(p=>setMood(s,p.id,mood(s,p.id)-7));notice(s,low[0].name+' and '+low[1].name+' clashed during training. Both players’ morale has fallen.','meeting',low[0]);return}
  if(kind==='sponsor'){let board=s.market.clubs[s.club],delta=s.managerTrust<48?-8:6;board.budget=Math.max(0,board.budget+delta);s.budget=board.budget;notice(s,delta>0?'A local sponsor added €6m after the club’s positive results.':'A sponsor reduced support by €8m after a run of poor results.','board');return}
  if(kind==='contract'){let p=team.filter(p=>p.ovr>=78&&(s.market.players[p.id]?.years||4)<1.5).sort((a,b)=>b.ovr-a.ovr)[0];if(!p)return;s.market.players[p.id].wantsMove=true;notice(s,p.name+' has asked for an improved contract before the final year. Their agent says other clubs are monitoring the situation.','ultimatum',p);return}
@@ -169,8 +175,9 @@ function afterRound(s,results){
  for(let r of results)for(let perf of r.performances||[]){
   s.recentRatings.push({...perf,date:s.calendar.total+7});
   let state=s.seasonStats[perf.id]||(s.seasonStats[perf.id]={apps:0,goals:0,totalRating:0,awards:0});
-  state.apps++;state.goals+=perf.goals||0;state.assists=(state.assists||0)+(perf.assists||0);state.shots=(state.shots||0)+(perf.shots||0);state.yellowCards=(state.yellowCards||0)+(perf.yellowCards||0);state.minutes=(state.minutes||0)+(perf.minutes||90);state.totalRating+=perf.rating;
-  state.lastMatch={date:date(s),rating:perf.rating,goals:perf.goals||0,assists:perf.assists||0,shots:perf.shots||0,yellowCards:perf.yellowCards||0,minutes:perf.minutes||90};
+  state.apps++;state.goals+=perf.goals||0;state.assists=(state.assists||0)+(perf.assists||0);state.shots=(state.shots||0)+(perf.shots||0);state.xG=(state.xG||0)+(perf.xG||0);state.xA=(state.xA||0)+(perf.xA||0);state.passes=(state.passes||0)+(perf.passes||0);state.completedPasses=(state.completedPasses||0)+Math.round((perf.passes||0)*(perf.passAccuracy||0)/100);state.tackles=(state.tackles||0)+(perf.tackles||0);state.interceptions=(state.interceptions||0)+(perf.interceptions||0);state.dribbles=(state.dribbles||0)+(perf.dribbles||0);state.keyPasses=(state.keyPasses||0)+(perf.keyPasses||0);state.yellowCards=(state.yellowCards||0)+(perf.yellowCards||0);state.minutes=(state.minutes||0)+(perf.minutes||90);state.totalRating+=perf.rating;
+  state.lastMatch={date:date(s),rating:perf.rating,goals:perf.goals||0,assists:perf.assists||0,shots:perf.shots||0,xG:perf.xG||0,passes:perf.passes||0,passAccuracy:perf.passAccuracy||0,tackles:perf.tackles||0,dribbles:perf.dribbles||0,yellowCards:perf.yellowCards||0,minutes:perf.minutes||90};
+  if(perf.club===s.club&&perf.yellowCards){let p=getPlayer(s,perf.id);if(p){p.yellowCards=(p.yellowCards||0)+perf.yellowCards;if(p.yellowCards>=5){p.yellowCards=0;s.people.suspension[p.id]=Math.max(1,s.people.suspension[p.id]||0);notice(s,p.name+' has reached the competition’s yellow-card threshold and is suspended for the next league match.','update',p)}}}
   if(perf.club===s.club&&perf.role&&perf.role!=='GK'){
    let p=getPlayer(s,perf.id);
    if(p&&!window.TouchlineDevelopment.positions(p).has(perf.role)){

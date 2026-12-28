@@ -1,43 +1,41 @@
-# Touchline Manager · v3.0
+# Touchline Manager · v4.2
 
-An independent, playable football management prototype. Choose one of 20 clubs, select a starting eleven and player roles, set tactical instructions, manage the dressing room, and play recurring seasons in a cross-league exhibition competition.
+An independent football management game prototype. Choose a club from a ten-league world, manage the squad and finances, and play through domestic seasons.
 
 ## Play
 
-Open index.html in a modern browser or visit the GitHub Pages deployment. No installation or build step is required. Careers save to browser storage. Export and import a JSON save from Save & settings.
+Open `index.html` in a modern browser or use the GitHub Pages deployment. No build step is needed. Careers save in browser storage. Export or import a JSON career from Save & settings.
 
 ## Features
 
-- Club identities and player profiles with overall, potential, individual attributes, playstyles and traits
-- Formation and starting-eleven selection
-- Automatic first and second-half match simulation, with pre-match, half-time and post-match talks
-- A dated season calendar, weekly fixtures, league standings and seasonal rollover
-- Team of the Week, Player of the Month, Ballon d’Or and awards for each playing position
-- Player conversations, playing-time promises, holidays, morale and contract ultimatums
-- Summer and winter transfer windows, club negotiation profiles and competing offers
-- Transfer market, budgets and player movement
-- Individual training plans, position retraining, fitness recovery and attribute trade-offs
+- Ten first-division leagues: England, Spain, Italy, Germany, France, Portugal, the Netherlands, Saudi Arabia, MLS and Brazil
+- Original club database plus generated clubs and fictional player squads where no researched squad data is available
+- Player profiles with shared-scale overall and potential, grouped attributes, playstyles, traits, personality and recorded season statistics
+- Tactical formations, starting-eleven selection, player roles, duties, instructions, opposition analysis and training plans
+- Minute-by-minute match simulation with pre-match, half-time and post-match talks, substitutions, speed controls, key-events mode, instant result and event-based match statistics
+- Matchday conditions that feed into match simulation, with visible weather and home-atmosphere effects
+- Domestic cups, league tables, dynamic club prestige, trophies, matchday finance and season rollover
+- Simulated Champions League, Europa League and Conference League seasons with qualification, league phases and knockouts for European clubs
+- Team of the Week, Player of the Month, Ballon d’Or and position awards
+- Player concerns, morale, promises, holidays, press conferences and manager reputation
+- Dressing-room hierarchy, captaincy, squad relationships, supporter polls and yellow-card suspensions
+- Summer and winter transfer windows, separate fee and wage talks, competing offers, loans, listings, loan purchase options and changing player values
+- Release clauses, sell-on clauses, takeover proposals and applications for other manager jobs
+- Scouting assignments, staff effects, youth intakes, position retraining and attribute development plans with trade-offs
+- Daily calendar progression, decision events and an action budget
 - Local career saves and portable exports
-- Manager accounts with email sign-in, password reset and private Firestore career sync (requires the Firebase project setup below)
-- Personality-driven player press conferences, club events and expanded AI transfer activity
-- AI team shapes, tactical responses and match substitutions
-- Six grouped attribute panels and a mobile-friendly navigation bar
-- Visible day-by-day progression to the next calendar event, with daily actions consuming the action budget
 
 ## Data and scope
 
-The selection retains the original nine clubs and adds the next eleven unrepresented clubs in the five-season UEFA club ranking dated 17 December 2026. The exhibition league is fictional and crosses national leagues.
+The simulated career world is limited to the ten first divisions listed above. UEFA association strength informs the European group; Saudi Arabia, MLS and Brazil replace lower-ranked European leagues. European competitions include clubs from the seven European leagues in the game. MLS uses a 34-match regular-season schedule; its conference and playoff details are simplified. League and cup rules remain game models, and not every real qualification or registration rule is represented. The optional 2D match pitch is not included.
 
-Squad information and available season indicators come from FotMob team pages. Existing profiles retain their earlier scouting estimates. Attributes, potential, tactical descriptions, fees and transfer budgets are game estimates. Some squad entries may be out of date. The prototype does not reproduce the full feature set or match engine of Football Manager.
+Player and club profiles from the original database retain their cited FotMob source pages and Transfermarkt value references where available. Generated rosters and game attributes are identified as fictional or estimates. The game does not claim generated player data is a real club squad.
 
-Sources
+Sources:
 
-- https://www.uefa.com/nationalassociations/uefarankings/club/
-- https://www.euro-table.com/en/clubs/
-- https://www.fotmob.com/
+- [UEFA club rankings](https://www.uefa.com/nationalassociations/uefarankings/club/)
+- [FotMob](https://www.fotmob.com/)
+- [Transfermarkt](https://www.transfermarkt.com/)
+- [UEFA Champions League 2026/27 regulations](https://documents.uefa.com/r/Regulations-of-the-UEFA-Champions-League-2026/27/Article-17-Match-system-league-phase-Online?contentId=z80npkZwtB5MkmwVqnk6XA)
 
-The individual FotMob source links are included in data.js. Club names are used for identification. This is an unofficial fan prototype.
-
-## Account setup
-
-Email/Password accounts and Firestore career sync are connected to the `touchline-manager-sim` Firebase project. Firestore rules allow each signed-in user to access only their own career document. The Firebase project uses the no-cost Spark plan and is hosted separately from the GitHub Pages game. Setup and recovery notes are in [firebase-setup.md](firebase-setup.md).
+This is an unofficial fan prototype.
