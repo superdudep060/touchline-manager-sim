@@ -48,8 +48,9 @@ try{
     if(!confirm('Replace the career on this device with slot '+n+' from '+when(info)+'?'))return;
     const parts=[];for(let i=0;i<info.count;i++)parts.push((await F.getDoc(part(uid,info.id,i))).data().data.toUint8Array());
     const text=new TextDecoder().decode(await pipe(new Blob(parts),new DecompressionStream('gzip')));
-    await window.TouchlineStore.set(info.key,text);location.reload();
+    await window.TouchlineStore.set(info.key,text);try{sessionStorage.setItem('touchline-loaded','1')}catch(e){}location.reload();
   }
   const signIn=button('Sign in with Google',()=>A.signInWithPopup(auth,new A.GoogleAuthProvider()));signIn.style.cssText='padding:12px 22px;font-size:16px';gate.appendChild(signIn);
+  document.addEventListener('click',async e=>{const b=e.target.closest('[data-cloud-load]');if(!b||!auth.currentUser)return;b.disabled=true;try{await download()}catch(err){console.error(err);alert('Cloud load: '+(err.code||err.message))}b.disabled=false});
   A.onAuthStateChanged(auth,user=>{gate.style.display=user?'none':'flex';bar.replaceChildren(...(user?[button('Save to cloud',upload),button('Load from cloud',download),button('Sign out',()=>A.signOut(auth))]:[button('Sign in for cloud saves',()=>A.signInWithPopup(auth,new A.GoogleAuthProvider()))]))});
 }catch(e){console.warn('Sign in unavailable',e);bar.remove();gate.insertAdjacentHTML('beforeend','<p>Sign in could not load. Check your connection.</p>');const retry=button('Retry',async()=>location.reload());gate.appendChild(retry)}
