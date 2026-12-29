@@ -10,21 +10,39 @@ try{
   const auth=A.getAuth(app),db=F.getFirestore(app),SIZE=900000;
   const meta=uid=>F.doc(db,'touchlineSaves',uid),part=(uid,id,i)=>F.doc(db,'touchlineSaves',uid,'chunks',id+'-'+i);
   const pipe=async(data,stream)=>new Uint8Array(await new Response(new Blob([data]).stream().pipeThrough(stream)).arrayBuffer());
+  // Three slots. A save made before slots existed appears as slot 1.
+  const slotsOf=data=>data?.slots||(data?.id?{1:data}:{});
+  const readSlots=async uid=>slotsOf((await F.getDoc(meta(uid))).data());
+  const when=s=>new Date(s.savedAt).toLocaleString();
+  function menu(title,slots,emptyAllowed){
+    return new Promise(resolve=>{
+      const box=document.createElement('dialog');box.style.cssText='background:#111827;color:#fff;border:1px solid #475569;border-radius:12px;padding:16px;width:min(340px,90vw)';
+      const heading=document.createElement('h3');heading.textContent=title;box.appendChild(heading);
+      const pick=value=>{box.close();box.remove();resolve(value)};
+      const row=(text,value,off)=>{const b=document.createElement('button');b.textContent=text;b.disabled=off;b.style.cssText='display:block;width:100%;margin:6px 0;padding:10px;text-align:left';b.onclick=()=>pick(value);box.appendChild(b)};
+      for(const n of [1,2,3]){const s=slots[n];row('Slot '+n+': '+(s?(s.club||'Saved career')+' · '+when(s):'Empty'),n,!s&&!emptyAllowed)}
+      row('Cancel',null,false);box.oncancel=()=>pick(null);document.body.appendChild(box);box.showModal();
+    });
+  }
   async function upload(){
     const store=window.TouchlineStore,text=store?.lastKey&&store.get(store.lastKey);
     if(!text)return alert('There is no saved career yet.');
-    const uid=auth.currentUser.uid,old=(await F.getDoc(meta(uid))).data();
-    if(old&&!confirm('Replace the cloud save from '+new Date(old.savedAt).toLocaleString()+'?'))return;
-    const bytes=await pipe(text,new CompressionStream('gzip')),id=String(Date.now()),count=Math.ceil(bytes.length/SIZE);
+    const uid=auth.currentUser.uid,n=await menu('Save to which slot?',await readSlots(uid),true);
+    if(!n)return;
+    const old=(await readSlots(uid))[n];
+    if(old&&!confirm('Replace slot '+n+' ('+(old.club||'Saved career')+', '+when(old)+')?'))return;
+    const bytes=await pipe(text,new CompressionStream('gzip')),id=Date.now()+'-s'+n,count=Math.ceil(bytes.length/SIZE);
     for(let i=0;i<count;i++)await F.setDoc(part(uid,id,i),{data:F.Bytes.fromUint8Array(bytes.slice(i*SIZE,(i+1)*SIZE))});
-    await F.setDoc(meta(uid),{id,count,key:store.lastKey,savedAt:Date.now()});
+    const slots=await readSlots(uid);slots[n]={id,count,key:store.lastKey,savedAt:Date.now(),club:JSON.parse(text).club||''};
+    await F.setDoc(meta(uid),{slots});
     if(old)for(let i=0;i<old.count;i++)await F.deleteDoc(part(uid,old.id,i));
-    alert('Career saved to the cloud.');
+    alert('Career saved to slot '+n+'.');
   }
   async function download(){
-    const uid=auth.currentUser.uid,info=(await F.getDoc(meta(uid))).data();
-    if(!info)return alert('No cloud save found for this account.');
-    if(!confirm('Replace the career on this device with the cloud save from '+new Date(info.savedAt).toLocaleString()+'?'))return;
+    const uid=auth.currentUser.uid,slots=await readSlots(uid),n=await menu('Load which save?',slots,false);
+    if(!n)return;
+    const info=slots[n];
+    if(!confirm('Replace the career on this device with slot '+n+' from '+when(info)+'?'))return;
     const parts=[];for(let i=0;i<info.count;i++)parts.push((await F.getDoc(part(uid,info.id,i))).data().data.toUint8Array());
     const text=new TextDecoder().decode(await pipe(new Blob(parts),new DecompressionStream('gzip')));
     await window.TouchlineStore.set(info.key,text);location.reload();
