@@ -55,31 +55,10 @@ function notice(s,text,type='update',p=null){
 }
 const getPlayer=(s,id)=>Object.values(s.rosters).flat().find(p=>p.id===id)||(s.academy?.players||[]).find(p=>p.id===id);
 function topForWeek(results,s){
- let pool=results.flatMap(r=>r.performances||[]);
- const formations={
-  '4-3-3':['GK','FB','CB','CB','FB','DM','CM','CM','W','ST','W'],
-  '4-2-3-1':['GK','FB','CB','CB','FB','DM','CM','W','AM','W','ST'],
-  '4-4-2':['GK','FB','CB','CB','FB','W','CM','CM','W','ST','ST'],
-  '3-4-3':['GK','CB','CB','CB','FB','CM','CM','FB','W','ST','W']
- };
- let byId=new Map(Object.values(s.rosters).flat().map(p=>[p.id,p]));
- let dev=window.TouchlineDevelopment,best=null;
- for(let [formation,slots] of Object.entries(formations)){
-  let used=new Set(),selected=[];
-  for(let slot of slots){
-   let eligible=pool.filter(x=>!used.has(x.id)&&(slot==='GK'?x.role==='GK':x.role!=='GK'));
-   eligible.sort((a,b)=>{
-    let pa=byId.get(a.id),pb=byId.get(b.id);
-    let fitA=pa?(dev.positions(pa).has(slot)?1:dev.familiarity(pa,slot,s.people.familiarity?.[pa.id]?.[slot]||0)):.82;
-    let fitB=pb?(dev.positions(pb).has(slot)?1:dev.familiarity(pb,slot,s.people.familiarity?.[pb.id]?.[slot]||0)):.82;
-    return (b.rating+fitB*.18)-(a.rating+fitA*.18);
-   });
-   let p=eligible[0];if(p){used.add(p.id);selected.push({...p,slot})}
-  }
-  let score=selected.reduce((n,p)=>n+p.rating,0);
-  if(selected.length===11&&(!best||score>best.score))best={formation,players:selected,score};
- }
- return best||{formation:'4-3-3',players:pool.sort((a,b)=>b.rating-a.rating).slice(0,11).map(x=>({...x,slot:x.role})),score:0};
+ const byId=new Map(Object.values(s.rosters).flat().map(p=>[p.id,p])),pool=results.flatMap(r=>r.performances||[]).filter(x=>byId.has(x.id));
+ const slots=[['GK','GK','GK'],['LB','LB,LWB','FB'],['CB','CB','CB'],['CB','CB','CB'],['RB','RB,RWB','FB'],['CDM','CDM,CM','DM'],['CM','CM,CDM,CAM','CM'],['CAM','CAM,CM','AM'],['LW','LW,LM','W'],['ST','ST,CF','ST'],['RW','RW,RM','W']],used=new Set(),players=[];
+ for(const [slot,natural,role] of slots){const want=natural.split(','),has=x=>String(byId.get(x.id).position||'').split(',').map(v=>v.trim()),free=pool.filter(x=>!used.has(x.id)),score=x=>x.rating+(has(x)[0]===want[0]?.2:0);let list=free.filter(x=>has(x).some(v=>want.includes(v)));if(!list.length)list=free.filter(x=>byId.get(x.id).role===role);const best=list.sort((a,b)=>score(b)-score(a))[0];if(best){used.add(best.id);const p=byId.get(best.id);players.push({...best,name:best.name||p.name,slot})}}
+ return {formation:'4-3-3',players,score:0};
 }
 function generateRequest(s){
  if(s.inbox.filter(n=>n.status==='Open'&&n.type!=='update'&&n.type!=='award').length>=3)return;
@@ -171,8 +150,8 @@ function applyReply(s,n,reply){
  setMood(s,p.id,mood(s,p.id)-5);return 'The conversation ended without an agreement.';
 }
 function afterRound(s,results,options={}){
- let userResult=results.find(r=>r.h===s.club||r.a===s.club);if(userResult){let gf=userResult.h===s.club?userResult.hg:userResult.ag,ga=userResult.h===s.club?userResult.ag:userResult.hg,scorers=(userResult.events||[]).filter(e=>e.kind==='Goal'&&e.club===s.club).map(e=>getPlayer(s,e.playerId)?.name).filter(Boolean),text=gf>ga?'Supporters celebrate a '+gf+'–'+ga+' win'+(scorers.length?' and praise '+[...new Set(scorers)].join(', '):'.'):gf<ga?'Supporters react to a '+gf+'–'+ga+' defeat and question the team’s response.':'Supporters call the '+gf+'–'+ga+' draw a missed opportunity.';let post=notice(s,text,'social');post.status='Read';post.score={for:gf,against:ga,scorers:[...new Set(scorers)]}}
- let teamWeek=topForWeek(results,s),wk=teamWeek.players;
+ let userResult=results.find(r=>r.h===s.club||r.a===s.club);if(userResult){let gf=userResult.h===s.club?userResult.hg:userResult.ag,ga=userResult.h===s.club?userResult.ag:userResult.hg,scorers=(userResult.events||[]).filter(e=>e.kind==='Goal'&&e.club===s.club).map(e=>getPlayer(s,e.playerId)?.name).filter(Boolean),text=gf>ga?'Supporters celebrate a '+gf+'–'+ga+' win'+(()=>{const best=(userResult.performances||[]).filter(x=>(s.rosters[s.club]||[]).some(p=>p.id===x.id)).sort((a,b)=>b.rating-a.rating)[0],star=best&&getPlayer(s,best.id)?.name;return (scorers.length?', praising goals from '+[...new Set(scorers)].join(', '):'')+(star?(scorers.length?' and':', praising')+' '+star+' as their best player ('+best.rating.toFixed(1)+')':'')+'.'})():gf<ga?'Supporters react to a '+gf+'–'+ga+' defeat and question the team’s response.':'Supporters call the '+gf+'–'+ga+' draw a missed opportunity.';let post=notice(s,text,'social');post.status='Read';post.score={for:gf,against:ga,scorers:[...new Set(scorers)]}}
+ let teamWeek=topForWeek(results.concat(options.others||[]),s),wk=teamWeek.players;
  if(wk.length){let award={date:date(s),matchday:s.day,formation:teamWeek.formation,players:wk};s.awards.week.unshift(award);s.awards.week=s.awards.week.slice(0,48);
   if(wk[0])notice(s,'Team of the Week in '+teamWeek.formation+' announced. '+wk[0].name+' leads the selection with a '+wk[0].rating.toFixed(1)+' match rating.','award');
  }
@@ -267,7 +246,7 @@ function seasonEnd(s){
 }
 function advanceDays(s,n=1){
  init(s);
- for(let i=0;i<n;i++){s.calendar.total++;s.calendar.day++;if(s.calendar.day>=365){s.calendar.year++;s.calendar.day=0}let physio=s.staff?.physio;if(physio)for(let injury of Object.values(s.people.injury||{}))injury.until-=Math.max(0,physio.skill||0)*.004+(physio.focus==='Recovery'?.15:physio.focus==='Injury prevention'?.06:0)}
+ for(let i=0;i<n;i++){s.calendar.total++;s.calendar.day++;if(s.calendar.day>=365){s.calendar.year++;s.calendar.day=0}for(const list of Object.values(s.rosters||{}))for(const p of list)if((p.fitness??100)<100)p.fitness=Math.min(100,p.fitness+(s.people.injury?.[p.id]?1.5:4));let physio=s.staff?.physio;if(physio)for(let injury of Object.values(s.people.injury||{}))injury.until-=Math.max(0,physio.skill||0)*.004+(physio.focus==='Recovery'?.15:physio.focus==='Injury prevention'?.06:0)}
  for(let [id,injury] of Object.entries(s.people.injury||{}))if(injury.until<=s.calendar.total){delete s.people.injury[id];let p=getPlayer(s,id);if(p)notice(s,p.name+' has recovered and is available for training.','return',p)}
  return date(s);
 }

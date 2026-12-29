@@ -136,7 +136,7 @@ function train(s,players,xi){
  for(let p of players){
   let {r,plan,intensity}=planFor(s,p),spec=plans[plan]||plans.Balanced,level=intensities[intensity]||1;
   if(s.people?.holiday?.[p.id]>s.calendar.total){p.fitness=clamp((p.fitness??75)+12,55,100);continue}
-  p.fitness=clamp((p.fitness??100)-(xi.includes(p.id)?5:1)+(plan==='Recovery'?8:2)-(level>1?2:0),55,100);
+  p.fitness=clamp((p.fitness??100)+(plan==='Recovery'?4:0)-(level>1?2:0),35,100);
   if(plan==='Recovery')continue;
   let age=p.age<=21?1.3:p.age<=25?1.05:p.age<=29?.75:.45;
   let staff=s.staff?.assistant,staffBonus=staff?.skill?staff.skill/100*.25:0;if(staff?.focus==='Technical coaching')staffBonus*=1.2;if(staff?.focus==='Tactical preparation')staffBonus*=.85;if(p.isYouth&&staff?.focus==='Youth development')staffBonus+=.35;let rate=.32*level*age*(plan==='Retrain'?.65:1)*(1+staffBonus);

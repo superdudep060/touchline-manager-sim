@@ -3,6 +3,9 @@ const V='https://www.gstatic.com/firebasejs/13.5.1/firebase-';
 const bar=document.createElement('div');
 bar.style.cssText='position:fixed;right:10px;bottom:10px;z-index:1000;display:flex;gap:6px;align-items:center;background:#111827;color:#fff;border:1px solid #475569;border-radius:10px;padding:6px;font-size:12px';
 document.body.appendChild(bar);
+const gate=document.createElement('div');
+gate.style.cssText='position:fixed;inset:0;z-index:999;background:#0b1020;color:#fff;display:flex;flex-direction:column;gap:14px;align-items:center;justify-content:center;text-align:center;padding:20px';
+gate.innerHTML='<h1>Touchline Manager</h1><p>Sign in to play.</p>';document.body.appendChild(gate);
 const button=(text,fn)=>{const b=document.createElement('button');b.textContent=text;b.onclick=async()=>{b.disabled=true;try{await fn()}catch(e){console.error(e);alert('Cloud save: '+(e.code||e.message))}b.disabled=false};return b};
 try{
   const [{initializeApp},A,F]=await Promise.all([import(V+'app.js'),import(V+'auth.js'),import(V+'firestore.js')]);
@@ -47,5 +50,6 @@ try{
     const text=new TextDecoder().decode(await pipe(new Blob(parts),new DecompressionStream('gzip')));
     await window.TouchlineStore.set(info.key,text);location.reload();
   }
-  A.onAuthStateChanged(auth,user=>{bar.replaceChildren(...(user?[button('Save to cloud',upload),button('Load from cloud',download),button('Sign out',()=>A.signOut(auth))]:[button('Sign in for cloud saves',()=>A.signInWithPopup(auth,new A.GoogleAuthProvider()))]))});
-}catch(e){console.warn('Cloud saves unavailable',e);bar.remove()}
+  const signIn=button('Sign in with Google',()=>A.signInWithPopup(auth,new A.GoogleAuthProvider()));signIn.style.cssText='padding:12px 22px;font-size:16px';gate.appendChild(signIn);
+  A.onAuthStateChanged(auth,user=>{gate.style.display=user?'none':'flex';bar.replaceChildren(...(user?[button('Save to cloud',upload),button('Load from cloud',download),button('Sign out',()=>A.signOut(auth))]:[button('Sign in for cloud saves',()=>A.signInWithPopup(auth,new A.GoogleAuthProvider()))]))});
+}catch(e){console.warn('Sign in unavailable',e);bar.remove();gate.insertAdjacentHTML('beforeend','<p>Sign in could not load. Check your connection.</p>');const retry=button('Retry',async()=>location.reload());gate.appendChild(retry)}
