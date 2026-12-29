@@ -54,11 +54,22 @@ function notice(s,text,type='update',p=null){
  s.inbox.unshift(entry);s.inbox=s.inbox.slice(0,80);return entry;
 }
 const getPlayer=(s,id)=>Object.values(s.rosters).flat().find(p=>p.id===id)||(s.academy?.players||[]).find(p=>p.id===id);
+const KEYS=['goals','assists','xG','xA','shots','tackles','interceptions','cleanSheet'];
+function addTally(store,x){const o=store[x.id]||(store[x.id]={apps:0,rating:0});o.apps++;o.rating+=x.rating||6;for(const k of KEYS)o[k]=(o[k]||0)+(+x[k]||0);return o}
+function awardScore(t,role){const n=Math.max(1,t.apps),per=k=>(t[k]||0)/n,r=t.rating/n;if(['ST','W','AM'].includes(role))return r+per('goals')*.8+per('assists')*.5+per('xG')*.6+per('xA')*.6+per('shots')*.1;if(['CM','DM'].includes(role))return r+per('goals')*.6+per('assists')*.6+per('xA')*.7+per('tackles')*.15+per('interceptions')*.12;return r+per('cleanSheet')*1.1+per('tackles')*.18+per('interceptions')*.14+per('goals')*.6}
+function bestOfMonth(tallies,byId){const list=Object.entries(tallies).filter(([id])=>byId.has(id)),most=Math.max(1,...list.map(([,t])=>t.apps));return list.filter(([,t])=>t.apps>=Math.ceil(most/2)).map(([id,t])=>({id,name:byId.get(id).name,t,score:awardScore(t,byId.get(id).role)})).sort((a,b)=>b.score-a.score)[0]}
+const playerMap=s=>new Map(Object.values(s.rosters).flat().map(p=>[p.id,p]));
+function withCleanSheets(results){for(const r of results)for(const x of r.performances||[])x.cleanSheet=(x.club===r.h?r.ag:r.hg)===0&&x.minutes!==0?1:0}
+function trackLeagues(s,results){const byId=playerMap(s),club=new Map();for(const [c,list] of Object.entries(s.rosters))for(const p of list)club.set(p.id,c);const month=Math.floor(s.calendar.total/28);s.leagueStats=s.leagueStats||{};s.monthStats=s.monthStats||{month,players:{}};s.leagueAwards=s.leagueAwards||{};
+ if(month>s.monthStats.month){const groups={};for(const [id,t] of Object.entries(s.monthStats.players)){const league=s.world.teams[club.get(id)]?.leagueId;if(league)(groups[league]||(groups[league]={}))[id]=t}for(const [league,tallies] of Object.entries(groups)){const w=bestOfMonth(tallies,byId);if(w){const list=s.leagueAwards[league]||(s.leagueAwards[league]=[]);list.unshift({date:date(s),name:w.name,club:club.get(w.id),rating:(w.t.rating/w.t.apps).toFixed(1),goals:w.t.goals,assists:w.t.assists});s.leagueAwards[league]=list.slice(0,10)}}s.monthStats={month,players:{}}}
+ for(const r of results)for(const x of r.performances||[])if(byId.has(x.id)){addTally(s.leagueStats,x);addTally(s.monthStats.players,x)}}
 function topForWeek(results,s){
- const byId=new Map(Object.values(s.rosters).flat().map(p=>[p.id,p])),pool=results.flatMap(r=>r.performances||[]).filter(x=>byId.has(x.id));
- const slots=[['GK','GK','GK'],['LB','LB,LWB','FB'],['CB','CB','CB'],['CB','CB','CB'],['RB','RB,RWB','FB'],['CDM','CDM,CM','DM'],['CM','CM,CDM,CAM','CM'],['CAM','CAM,CM','AM'],['LW','LW,LM','W'],['ST','ST,CF','ST'],['RW','RW,RM','W']],used=new Set(),players=[];
- for(const [slot,natural,role] of slots){const want=natural.split(','),has=x=>String(byId.get(x.id).position||'').split(',').map(v=>v.trim()),free=pool.filter(x=>!used.has(x.id)),score=x=>x.rating+(has(x)[0]===want[0]?.2:0);let list=free.filter(x=>has(x).some(v=>want.includes(v)));if(!list.length)list=free.filter(x=>byId.get(x.id).role===role);const best=list.sort((a,b)=>score(b)-score(a))[0];if(best){used.add(best.id);const p=byId.get(best.id);players.push({...best,name:best.name||p.name,slot})}}
- return {formation:'4-3-3',players,score:0};
+ const byId=playerMap(s);withCleanSheets(results);const pool=results.flatMap(r=>r.performances||[]).filter(x=>byId.has(x.id));
+ const P={GK:['GK','GK',50,90],LB:['LB,LWB','FB',13,73],RB:['RB,RWB','FB',87,73],CBL:['CB','CB',36,75],CBR:['CB','CB',64,75],CBM:['CB','CB',50,77],CBW:['CB','CB',23,75],CBE:['CB','CB',77,75],DM:['CDM,CM','DM',50,58],DML:['CDM,CM','DM',36,58],DMR:['CDM,CM','DM',64,58],CML:['CM,CDM,CAM','CM',30,44],CMR:['CM,CAM,CDM','CM',70,44],LM:['LM,LW','W',13,44],RM:['RM,RW','W',87,44],AM:['CAM,CM','AM',50,31],LW:['LW,LM','W',15,19],RW:['RW,RM','W',85,19],ST:['ST,CF','ST',50,11],STL:['ST,CF','ST',36,13],STR:['ST,CF','ST',64,13]};
+ const shapes={'4-3-3':'GK LB CBL CBR RB DM CML CMR LW ST RW','4-2-3-1':'GK LB CBL CBR RB DML DMR LW AM RW ST','4-4-2':'GK LB CBL CBR RB LM CML CMR RM STL STR','3-4-3':'GK CBW CBM CBE LM CML CMR RM LW ST RW'};
+ let best=null;
+ for(const [formation,keys] of Object.entries(shapes)){const used=new Set(),players=[];let total=0;for(const key of keys.split(' ')){const [natural,role,x,y]=P[key],want=natural.split(','),has=v=>String(byId.get(v.id).position||'').split(',').map(p=>p.trim()),score=v=>awardScore(addTally({},v),byId.get(v.id).role)+(has(v)[0]===want[0]?.25:0),free=pool.filter(v=>!used.has(v.id));let list=free.filter(v=>has(v).some(p=>want.includes(p)));if(!list.length)list=free.filter(v=>byId.get(v.id).role===role);const pick=list.sort((a,b)=>score(b)-score(a))[0];if(pick){used.add(pick.id);total+=score(pick);players.push({...pick,name:byId.get(pick.id).name,slot:want[0],x,y})}}if(!best||total>best.score)best={formation,players,score:total}}
+ return best;
 }
 function generateRequest(s){
  if(s.inbox.filter(n=>n.status==='Open'&&n.type!=='update'&&n.type!=='award').length>=3)return;
@@ -151,7 +162,7 @@ function applyReply(s,n,reply){
 }
 function afterRound(s,results,options={}){
  let userResult=results.find(r=>r.h===s.club||r.a===s.club);if(userResult){let gf=userResult.h===s.club?userResult.hg:userResult.ag,ga=userResult.h===s.club?userResult.ag:userResult.hg,scorers=(userResult.events||[]).filter(e=>e.kind==='Goal'&&e.club===s.club).map(e=>getPlayer(s,e.playerId)?.name).filter(Boolean),text=gf>ga?'Supporters celebrate a '+gf+'–'+ga+' win'+(()=>{const best=(userResult.performances||[]).filter(x=>(s.rosters[s.club]||[]).some(p=>p.id===x.id)).sort((a,b)=>b.rating-a.rating)[0],star=best&&getPlayer(s,best.id)?.name;return (scorers.length?', praising goals from '+[...new Set(scorers)].join(', '):'')+(star?(scorers.length?' and':', praising')+' '+star+' as their best player ('+best.rating.toFixed(1)+')':'')+'.'})():gf<ga?'Supporters react to a '+gf+'–'+ga+' defeat and question the team’s response.':'Supporters call the '+gf+'–'+ga+' draw a missed opportunity.';let post=notice(s,text,'social');post.status='Read';post.score={for:gf,against:ga,scorers:[...new Set(scorers)]}}
- let teamWeek=topForWeek(results.concat(options.others||[]),s),wk=teamWeek.players;
+ const everyMatch=results.concat(options.others||[]);withCleanSheets(everyMatch);if(!options.competition)trackLeagues(s,everyMatch);let teamWeek=topForWeek(everyMatch,s),wk=teamWeek.players;
  if(wk.length){let award={date:date(s),matchday:s.day,formation:teamWeek.formation,players:wk};s.awards.week.unshift(award);s.awards.week=s.awards.week.slice(0,48);
   if(wk[0])notice(s,'Team of the Week in '+teamWeek.formation+' announced. '+wk[0].name+' leads the selection with a '+wk[0].rating.toFixed(1)+' match rating.','award');
  }
@@ -202,13 +213,13 @@ function afterRound(s,results,options={}){
  let month=Math.floor(s.calendar.total/28);
  if(month>s.awards.currentMonth){
   s.awards.currentMonth=month;
-  let pool=s.recentRatings.filter(p=>p.club===s.club),averages=Object.values(pool.reduce((o,p)=>{let a=o[p.id]||(o[p.id]={...p,rating:0,runs:0});a.rating+=p.rating;a.runs++;return o},{})).map(p=>({...p,rating:p.rating/p.runs})).sort((a,b)=>b.rating-a.rating);
-  let player=averages[0];
+  const tallies={};for(const p of s.recentRatings.filter(p=>p.club===s.club&&p.date>s.calendar.total-35))addTally(tallies,p);
+  const win=bestOfMonth(tallies,playerMap(s)),player=win&&{id:win.id,name:win.name,rating:win.t.rating/win.t.apps,runs:win.t.apps,line:['ST','W','AM'].includes(getPlayer(s,win.id).role)?win.t.goals+' goals, '+win.t.assists+' assists, '+win.t.xG.toFixed(1)+' xG, '+win.t.xA.toFixed(1)+' xA, '+win.t.shots+' shots':win.t.tackles+' tackles, '+win.t.interceptions+' interceptions, '+win.t.cleanSheet+' clean sheets'};
   if(player){
-   let award={date:date(s),name:player.name,id:player.id,club:s.club,rating:player.rating.toFixed(1),runs:player.runs};
+   let award={date:date(s),name:player.name,id:player.id,club:s.club,rating:player.rating.toFixed(1),runs:player.runs,line:player.line};
    s.awards.month.unshift(award);s.awards.month=s.awards.month.slice(0,30);
    let st=s.seasonStats[player.id];if(st)st.awards=(st.awards||0)+1;
-   notice(s,player.name+' is your Player of the Month with a '+player.rating.toFixed(1)+' rating.','award',getPlayer(s,player.id));
+   notice(s,player.name+' is your Player of the Month with a '+player.rating.toFixed(1)+' rating ('+player.line+').','award',getPlayer(s,player.id));
   }
   generateRequest(s);
   if(Math.random()<.68)randomEvent(s);
