@@ -48,7 +48,25 @@ const date=(s,offset=0)=>{
  return d.toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'});
 };
 const mood=(s,id)=>s.people.mood[id]??68;
-const setMood=(s,id,n)=>s.people.mood[id]=clamp(n,15,99);
+const setMood=(s,id,n)=>{const now=mood(s,id),delta=n-now,p=(s.rosters?.[s.club]||[]).find(x=>x.id===id);return s.people.mood[id]=clamp(Math.round((now+delta*(p?moraleSwing(s,p,delta):1))*10)/10,15,99)};
+// How strongly one player reacts: mentally strong players sink less and recover better
+const MENTAL=['Composure','Decisions','WorkRate','Concentration','Leadership','Teamwork'];
+const attr=(p,k)=>p.attributes?.[k]??p.ovr??65;
+const mentality=p=>MENTAL.reduce((n,k)=>n+attr(p,k),0)/MENTAL.length;
+function moraleSwing(s,p,delta){const gap=(mentality(p)-72)/40;let swing=delta<0?clamp(1.1-gap,.55,1.7):clamp(1.25+gap*.7,.8,1.7);
+ if(delta<0){const captain=(s.rosters[s.club]||[]).find(x=>x.id===s.people.captain);if(captain)swing*=1-clamp((captaincy(s,captain).score-60)/150,-.2,.25)}return swing}
+// Newcomers and self-centred players make poor captains
+function captaincy(s,p){const who=personalityFor(p),mine=(s.rosters?.[s.club]||[]).some(x=>x.id===p.id),since=s.people?.since?.[p.id],fresh=mine&&since!=null&&(s.calendar.total-since)<180,selfish=attr(p,'Teamwork')<68||(who.ambition>=70&&who.professionalism<60);
+ let score=attr(p,'Leadership')*.55+attr(p,'Teamwork')*.2+attr(p,'Composure')*.15+who.professionalism*.1+clamp((p.age||24)-25,-6,8);
+ if(fresh)score=Math.min(45,score-15);if(selfish)score=Math.min(45,score-15);
+ return {score:Math.round(clamp(score,10,99)),fresh,selfish}}
+function syncLeaders(s){const squad=s.rosters?.[s.club]||[];if(!squad.length)return;s.people.since=s.people.since||{};
+ // the squad you take over counts as established; anyone arriving later is new
+ if(s.people.sinceClub!==s.club){s.people.sinceClub=s.club;s.people.since=Object.fromEntries(squad.map(p=>[p.id,-1000]));s.people.leaders=null}
+ for(const p of squad)if(s.people.since[p.id]==null)s.people.since[p.id]=s.calendar.total;
+ const has=id=>squad.some(p=>p.id===id);
+ if(!s.people.leaders){const best=squad.slice().sort((a,b)=>captaincy(s,b).score-captaincy(s,a).score).map(p=>p.id);s.people.leaders=[...new Set([s.people.captain,s.people.viceCaptain,...best].filter(has))].slice(0,5)}
+ s.people.leaders=s.people.leaders.filter(has);s.people.captain=s.people.leaders[0]||null;s.people.viceCaptain=s.people.leaders[1]||null}
 function notice(s,text,type='update',p=null){
  let entry={id:'n'+s.calendar.total+'-'+Math.random().toString(36).slice(2,8),date:date(s),type,player:p?.id||null,name:p?.name||null,text,status:'Open'};
  s.inbox.unshift(entry);s.inbox=s.inbox.slice(0,80);return entry;
@@ -263,5 +281,5 @@ function advanceDays(s,n=1){
  for(let [id,injury] of Object.entries(s.people.injury||{}))if(injury.until<=s.calendar.total){delete s.people.injury[id];let p=getPlayer(s,id);if(p)notice(s,p.name+' has recovered and is available for training.','return',p)}
  return date(s);
 }
-return {recordMatches,init,date,mood,setMood,notice,applyReply,afterRound,seasonEnd,topForWeek,advanceDays,personalityFor,ensurePlayerModel};
+return {captaincy,syncLeaders,recordMatches,init,date,mood,setMood,notice,applyReply,afterRound,seasonEnd,topForWeek,advanceDays,personalityFor,ensurePlayerModel};
 })();
