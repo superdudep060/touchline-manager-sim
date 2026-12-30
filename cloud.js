@@ -55,6 +55,17 @@ try{
     catch(e){console.error(e);status.textContent='Cloud autosave failed'}busy=false;
   }
   addEventListener('touchline-advance',autosave);
+  async function deleteCareer(careerId){
+    if(!auth.currentUser)throw new Error('Sign in first');
+    again=false;while(busy)await new Promise(r=>setTimeout(r,200));
+    const uid=auth.currentUser.uid,slots=await readSlots(uid),removed=[];
+    for(const n of [1,2,3]){const x=slots[n];if(!x)continue;
+      // saves made by older versions carry no career ID, so ask about those
+      if(x.career?x.career===careerId:confirm('Cloud slot '+n+' ('+(x.club||'Saved career')+', '+when(x)+') is an older save. Is it part of this career and should it be deleted?')){removed.push(x);delete slots[n]}}
+    if(removed.length){await F.setDoc(meta(uid),{slots});for(const x of removed)for(let i=0;i<x.count;i++)await F.deleteDoc(part(uid,x.id,i))}
+    return removed.length;
+  }
+  window.TouchlineCloud={deleteCareer};
   async function download(){
     const uid=auth.currentUser.uid,slots=await readSlots(uid),n=await menu('Load which save?',slots,false);
     if(!n)return;
