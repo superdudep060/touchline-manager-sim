@@ -60,11 +60,12 @@ function awardScore(t,role){const n=Math.max(1,t.apps),per=k=>(t[k]||0)/n,r=t.ra
 function bestOfMonth(tallies,byId){const list=Object.entries(tallies).filter(([id])=>byId.has(id)),most=Math.max(1,...list.map(([,t])=>t.apps));return list.filter(([,t])=>t.apps>=Math.ceil(most/2)).map(([id,t])=>({id,name:byId.get(id).name,t,score:awardScore(t,byId.get(id).role)})).sort((a,b)=>b.score-a.score)[0]}
 const playerMap=s=>new Map(Object.values(s.rosters).flat().map(p=>[p.id,p]));
 function withCleanSheets(results){for(const r of results)for(const x of r.performances||[])x.cleanSheet=(x.club===r.h?r.ag:r.hg)===0&&x.minutes!==0?1:0}
-function trackLeagues(s,results){const byId=playerMap(s),club=new Map();for(const [c,list] of Object.entries(s.rosters))for(const p of list)club.set(p.id,c);const month=Math.floor(s.calendar.total/28);s.leagueStats=s.leagueStats||{};s.monthStats=s.monthStats||{month,players:{}};s.leagueAwards=s.leagueAwards||{};
+function trackLeagues(s,results,league){const byId=playerMap(s),club=new Map();for(const [c,list] of Object.entries(s.rosters))for(const p of list)club.set(p.id,c);const month=Math.floor(s.calendar.total/28);s.leagueStats=s.leagueStats||{};s.monthStats=s.monthStats||{month,players:{}};s.leagueAwards=s.leagueAwards||{};
  if(month>s.monthStats.month){const groups={};for(const [id,t] of Object.entries(s.monthStats.players)){const league=s.world.teams[club.get(id)]?.leagueId;if(league)(groups[league]||(groups[league]={}))[id]=t}for(const [league,tallies] of Object.entries(groups)){const w=bestOfMonth(tallies,byId);if(w){const list=s.leagueAwards[league]||(s.leagueAwards[league]=[]);list.unshift({date:date(s),name:w.name,club:club.get(w.id),rating:(w.t.rating/w.t.apps).toFixed(1),goals:w.t.goals,assists:w.t.assists});s.leagueAwards[league]=list.slice(0,10)}}s.monthStats={month,players:{}}}
- for(const r of results)for(const x of r.performances||[])if(byId.has(x.id)){addTally(s.leagueStats,x);addTally(s.monthStats.players,x)}}
+ for(const r of results)for(const x of r.performances||[])if(byId.has(x.id)){if(league)addTally(s.leagueStats,x);addTally(s.monthStats.players,x)}}
+function recordMatches(s,matches,league){withCleanSheets(matches);trackLeagues(s,matches,league);const pool=s.weekPerf||(s.weekPerf=[]);for(const r of matches)for(const x of r.performances||[])pool.push({id:x.id,name:x.name,club:x.club,rating:x.rating,goals:x.goals,assists:x.assists,xG:x.xG,xA:x.xA,shots:x.shots,tackles:x.tackles,interceptions:x.interceptions,cleanSheet:x.cleanSheet})}
 function topForWeek(results,s){
- const byId=playerMap(s);withCleanSheets(results);const pool=results.flatMap(r=>r.performances||[]).filter(x=>byId.has(x.id));
+ const byId=playerMap(s),pool=results.flatMap(r=>r.performances||[]).filter(x=>byId.has(x.id));
  const P={GK:['GK','GK',50,90],LB:['LB,LWB','FB',13,73],RB:['RB,RWB','FB',87,73],CBL:['CB','CB',36,75],CBR:['CB','CB',64,75],CBM:['CB','CB',50,77],CBW:['CB','CB',23,75],CBE:['CB','CB',77,75],DM:['CDM,CM','DM',50,58],DML:['CDM,CM','DM',36,58],DMR:['CDM,CM','DM',64,58],CML:['CM,CDM,CAM','CM',30,44],CMR:['CM,CAM,CDM','CM',70,44],LM:['LM,LW','W',13,44],RM:['RM,RW','W',87,44],AM:['CAM,CM','AM',50,31],LW:['LW,LM','W',15,19],RW:['RW,RM','W',85,19],ST:['ST,CF','ST',50,11],STL:['ST,CF','ST',36,13],STR:['ST,CF','ST',64,13]};
  const shapes={'4-3-3':'GK LB CBL CBR RB DM CML CMR LW ST RW','4-2-3-1':'GK LB CBL CBR RB DML DMR LW AM RW ST','4-4-2':'GK LB CBL CBR RB LM CML CMR RM STL STR','3-4-3':'GK CBW CBM CBE LM CML CMR RM LW ST RW'};
  const LEAGUE_BONUS={eng:1.5,esp:1.35,ita:1.25,ger:1.25,fra:.9,por:.55,ned:.45,bra:.3,ksa:.1,mls:0},leagueWeight=club=>LEAGUE_BONUS[s.world.teams[club]?.leagueId]||0;
@@ -163,8 +164,8 @@ function applyReply(s,n,reply){
 }
 function afterRound(s,results,options={}){
  let userResult=results.find(r=>r.h===s.club||r.a===s.club);if(userResult){let gf=userResult.h===s.club?userResult.hg:userResult.ag,ga=userResult.h===s.club?userResult.ag:userResult.hg,scorers=(userResult.events||[]).filter(e=>e.kind==='Goal'&&e.club===s.club).map(e=>getPlayer(s,e.playerId)?.name).filter(Boolean),text=gf>ga?'Supporters celebrate a '+gf+'–'+ga+' win'+(()=>{const best=(userResult.performances||[]).filter(x=>(s.rosters[s.club]||[]).some(p=>p.id===x.id)).sort((a,b)=>b.rating-a.rating)[0],star=best&&getPlayer(s,best.id)?.name;return (scorers.length?', praising goals from '+[...new Set(scorers)].join(', '):'')+(star?(scorers.length?' and':', praising')+' '+star+' as their best player ('+best.rating.toFixed(1)+')':'')+'.'})():gf<ga?'Supporters react to a '+gf+'–'+ga+' defeat and question the team’s response.':'Supporters call the '+gf+'–'+ga+' draw a missed opportunity.';let post=notice(s,text,'social');post.status='Read';post.score={for:gf,against:ga,scorers:[...new Set(scorers)]}}
- const everyMatch=results.concat(options.others||[]);withCleanSheets(everyMatch);if(!options.competition)trackLeagues(s,everyMatch);let teamWeek=topForWeek(everyMatch,s),wk=teamWeek.players;
- if(wk.length){let award={date:date(s),matchday:s.day,formation:teamWeek.formation,players:wk};s.awards.week.unshift(award);s.awards.week=s.awards.week.slice(0,48);
+ recordMatches(s,results.concat(options.others||[]),!options.competition);let teamWeek=options.competition?{players:[]}:topForWeek([{performances:s.weekPerf}],s),wk=teamWeek.players;
+ if(wk.length){let award={date:date(s),matchday:s.day,formation:teamWeek.formation,players:wk};s.awards.week.unshift(award);s.awards.week=s.awards.week.slice(0,48);s.weekPerf=[];
   if(wk[0])notice(s,'Team of the Week in '+teamWeek.formation+' announced. '+wk[0].name+' leads the selection with a '+wk[0].rating.toFixed(1)+' match rating.','award');
  }
  let from=s.calendar.total;
@@ -258,9 +259,9 @@ function seasonEnd(s){
 }
 function advanceDays(s,n=1){
  init(s);
- for(let i=0;i<n;i++){s.calendar.total++;s.calendar.day++;if(s.calendar.day>=365){s.calendar.year++;s.calendar.day=0}for(const list of Object.values(s.rosters||{}))for(const p of list)if((p.fitness??100)<100)p.fitness=Math.min(100,p.fitness+(s.people.injury?.[p.id]?1.5:4));let physio=s.staff?.physio;if(physio)for(let injury of Object.values(s.people.injury||{}))injury.until-=Math.max(0,physio.skill||0)*.004+(physio.focus==='Recovery'?.15:physio.focus==='Injury prevention'?.06:0)}
+ for(let i=0;i<n;i++){s.calendar.total++;s.calendar.day++;if(s.calendar.day>=365){s.calendar.year++;s.calendar.day=0}for(const list of Object.values(s.rosters||{}))for(const p of list)if((p.fitness??100)<100)p.fitness=Math.min(100,p.fitness+(s.people.injury?.[p.id]?2:6*Math.max(.8,Math.min(1.25,1+((p.attributes?.Stamina??70)-70)/120))));let physio=s.staff?.physio;if(physio)for(let injury of Object.values(s.people.injury||{}))injury.until-=Math.max(0,physio.skill||0)*.004+(physio.focus==='Recovery'?.15:physio.focus==='Injury prevention'?.06:0)}
  for(let [id,injury] of Object.entries(s.people.injury||{}))if(injury.until<=s.calendar.total){delete s.people.injury[id];let p=getPlayer(s,id);if(p)notice(s,p.name+' has recovered and is available for training.','return',p)}
  return date(s);
 }
-return {init,date,mood,setMood,notice,applyReply,afterRound,seasonEnd,topForWeek,advanceDays,personalityFor,ensurePlayerModel};
+return {recordMatches,init,date,mood,setMood,notice,applyReply,afterRound,seasonEnd,topForWeek,advanceDays,personalityFor,ensurePlayerModel};
 })();
