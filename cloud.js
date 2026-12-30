@@ -27,20 +27,34 @@ try{
       row('Cancel',null,false);box.oncancel=()=>pick(null);document.body.appendChild(box);box.showModal();
     });
   }
+  const current=()=>{const store=window.TouchlineStore,text=store?.lastKey&&store.get(store.lastKey);return text?{store,text,data:JSON.parse(text)}:null};
+  async function write(n){
+    const c=current(),uid=auth.currentUser.uid,old=(await readSlots(uid))[n];
+    const bytes=await pipe(c.text,new CompressionStream('gzip')),id=Date.now()+'-s'+n,count=Math.ceil(bytes.length/SIZE);
+    for(let i=0;i<count;i++)await F.setDoc(part(uid,id,i),{data:F.Bytes.fromUint8Array(bytes.slice(i*SIZE,(i+1)*SIZE))});
+    const slots=await readSlots(uid);slots[n]={id,count,key:c.store.lastKey,savedAt:Date.now(),club:c.data.club||'',career:c.data.careerId||''};
+    await F.setDoc(meta(uid),{slots});
+    if(old)for(let i=0;i<old.count;i++)await F.deleteDoc(part(uid,old.id,i));
+    try{localStorage.setItem('touchline-slot',n)}catch(e){}
+  }
   async function upload(){
-    const store=window.TouchlineStore,text=store?.lastKey&&store.get(store.lastKey);
-    if(!text)return alert('There is no saved career yet.');
+    if(!current())return alert('There is no saved career yet.');
     const uid=auth.currentUser.uid,n=await menu('Save to which slot?',await readSlots(uid),true);
     if(!n)return;
     const old=(await readSlots(uid))[n];
     if(old&&!confirm('Replace slot '+n+' ('+(old.club||'Saved career')+', '+when(old)+')?'))return;
-    const bytes=await pipe(text,new CompressionStream('gzip')),id=Date.now()+'-s'+n,count=Math.ceil(bytes.length/SIZE);
-    for(let i=0;i<count;i++)await F.setDoc(part(uid,id,i),{data:F.Bytes.fromUint8Array(bytes.slice(i*SIZE,(i+1)*SIZE))});
-    const slots=await readSlots(uid);slots[n]={id,count,key:store.lastKey,savedAt:Date.now(),club:JSON.parse(text).club||''};
-    await F.setDoc(meta(uid),{slots});
-    if(old)for(let i=0;i<old.count;i++)await F.deleteDoc(part(uid,old.id,i));
-    alert('Career saved to slot '+n+'.');
+    await write(n);alert('Career saved to slot '+n+'.');
   }
+  // Autosave only touches the slot holding this career, or an empty one
+  const status=document.createElement('span');let busy=false,again=false;
+  async function autosave(){
+    if(!auth.currentUser)return;if(busy){again=true;return}busy=true;status.textContent='Saving…';
+    try{do{again=false;const c=current();if(!c)break;const slots=await readSlots(auth.currentUser.uid);let last=0;try{last=+localStorage.getItem('touchline-slot')}catch(e){}
+      const mine=n=>slots[n]&&slots[n].career===c.data.careerId,n=mine(last)?last:[1,2,3].find(mine)||[1,2,3].find(n=>!slots[n]);
+      if(!n){status.textContent='Cloud slots full: use Save to cloud';break}await write(n);status.textContent='Saved to slot '+n}while(again)}
+    catch(e){console.error(e);status.textContent='Cloud autosave failed'}busy=false;
+  }
+  addEventListener('touchline-advance',autosave);
   async function download(){
     const uid=auth.currentUser.uid,slots=await readSlots(uid),n=await menu('Load which save?',slots,false);
     if(!n)return;
@@ -52,5 +66,5 @@ try{
   }
   const signIn=button('Sign in with Google',()=>A.signInWithPopup(auth,new A.GoogleAuthProvider()));signIn.style.cssText='padding:12px 22px;font-size:16px';gate.appendChild(signIn);
   document.addEventListener('click',async e=>{const b=e.target.closest('[data-cloud-load]');if(!b||!auth.currentUser)return;b.disabled=true;try{await download()}catch(err){console.error(err);alert('Cloud load: '+(err.code||err.message))}b.disabled=false});
-  A.onAuthStateChanged(auth,user=>{gate.style.display=user?'none':'flex';bar.replaceChildren(...(user?[button('Save to cloud',upload),button('Load from cloud',download),button('Sign out',()=>A.signOut(auth))]:[button('Sign in for cloud saves',()=>A.signInWithPopup(auth,new A.GoogleAuthProvider()))]))});
+  A.onAuthStateChanged(auth,user=>{gate.style.display=user?'none':'flex';bar.replaceChildren(...(user?[status,button('Save to cloud',upload),button('Load from cloud',download),button('Sign out',()=>A.signOut(auth))]:[button('Sign in for cloud saves',()=>A.signInWithPopup(auth,new A.GoogleAuthProvider()))]))});
 }catch(e){console.warn('Sign in unavailable',e);bar.remove();gate.insertAdjacentHTML('beforeend','<p>Sign in could not load. Check your connection.</p>');const retry=button('Retry',async()=>location.reload());gate.appendChild(retry)}
