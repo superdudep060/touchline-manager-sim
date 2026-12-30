@@ -89,7 +89,8 @@ try{
     note('pending',null);show('');
     return removed.length;
   }
-  window.TouchlineCloud={deleteCareer};
+  const safely=fn=>async()=>{try{await fn()}catch(e){console.error(e);alert('Cloud save: '+(e.code||e.message))}};
+  window.TouchlineCloud={deleteCareer,save:safely(upload),load:safely(download)};
   async function download(){
     const uid=auth.currentUser.uid,slots=await readSlots(uid),n=await menu('Load which save?',slots,false);
     if(!n)return;
