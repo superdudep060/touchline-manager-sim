@@ -1,45 +1,75 @@
-# Touchline Manager · v4.6
+# Touchline Manager
 
-An independent football management game prototype. Choose a club from a ten-league world, manage the squad and finances, and play through domestic seasons.
+An independent football management game for the browser. Manage a club, develop players, negotiate transfers and play through domestic and continental seasons.
 
-## Play
+[Play Touchline Manager](https://superdudep060.github.io/touchline-manager-sim/)
 
-Open `index.html` in a modern browser or use the GitHub Pages deployment. No build step is needed. Careers save in browser storage. Export or import a JSON career from Save & settings.
+## Getting started
 
-## Features
+1. Open the game and sign in with Google.
+2. Enter your manager name and select a club to begin a career.
+3. Review your squad, tactics and inbox, then use the calendar to advance toward the next event or match.
+4. Use the save controls to save locally or to the cloud. You can load a cloud save on another device using the same account.
 
-- Ten first-division leagues: England, Spain, Italy, Germany, France, Portugal, the Netherlands, Saudi Arabia, MLS and Brazil
-- Real first-division clubs and FotMob-listed squads for all 200 clubs across the ten selected leagues
-- Player profiles with shared-scale overall and potential, grouped attributes, playstyles, traits, personality and recorded season statistics
-- Detailed player dossier tabs for overview, 1–20 attribute groups, season and competition history, position familiarity, role suitability, scouting reports and two-player comparison; unscouted attributes remain ranges
-- Tactical formations, starting-eleven selection, player roles and duties, player/opposition instructions, user-selected set-piece takers, set-piece quality effects and training plans
-- Minute-by-minute match simulation with pre-match, half-time and post-match talks, substitutions, speed controls, key-events mode, instant result and event-based match statistics
-- Opponent substitutions respond to fatigue, poor form, cards and score state; the Data Hub includes xG comparisons, player leaders, league baselines and shot locations recorded from match events
-- Matchday conditions that feed into match simulation, with visible weather and home-atmosphere effects
-- Domestic cups, league tables, dynamic club prestige, trophies, matchday finance, rolling three-season sustainability reviews and season rollover
-- Competition-aware domestic schedules and standings: 38-match seasons for 20-team leagues, 34-match seasons for 18-team leagues, league-specific head-to-head/goal/discipline tiebreaks, relegation places and recorded survival playoffs
-- MLS Eastern and Western conference tables, 34-match regular season, best-of-three first round, conference playoffs, MLS Cup and Supporters’ Shield
-- Simulated 36-team Champions League field across all ten leagues, allocated by squad strength, club prestige and European trophy history; Europa League and Conference League fields are selected from European leagues
-- Team of the Week, Player of the Month, Ballon d’Or and position awards
-- Player concerns, morale, promises, holidays, press conferences and manager reputation
-- Dressing-room hierarchy, captaincy, squad relationships, supporter polls and yellow-card suspensions
-- Summer and winter transfer windows, separate fee and wage talks, competing offers, loans, listings, loan purchase options and changing player values
-- Release clauses, sell-on clauses, takeover proposals and applications for other manager jobs
-- Scouting assignments, staff effects, youth intakes, position retraining and attribute development plans with trade-offs
-- Daily calendar progression, decision events and an action budget
-- Compact local career saves and portable exports, including season history and player development data
+The game uses browser storage for local careers and Firebase for Google sign-in and cloud saves. An internet connection is required for sign-in and cloud features. Cloud saves offer three slots. Export or import a career file from Save & settings to keep a separate copy.
 
-## Data and scope
+## What you can manage
 
-The simulated career world is limited to the ten first divisions listed above. UEFA association strength informs the European group; Saudi Arabia, MLS and Brazil replace lower-ranked European leagues. The Champions League field draws 36 clubs across all ten leagues, including MLS, Saudi Arabia and Brazil. Each league receives places based on player strength, club prestige and European trophy history. The Europa League and Conference League draw from the seven European leagues. MLS uses a 34-match regular-season schedule; its conference and playoff details are simplified. League and cup rules remain game models, and not every real qualification or registration rule is represented. The optional 2D match pitch is not included.
+### Squad and tactics
 
-All 200 first-division club names and current listed squad players were researched from FotMob on 28 December 2026. Available current-season league statistics include playing time, rating, goals, assists, expected goals and assists, shooting, passing, chance creation, defensive actions, cards and goalkeeper data. Player identities, listed positions, ages and source URLs are recorded. Detailed in-game attributes, potential, playstyles, traits and tactical descriptions are scouting estimates. FotMob estimated transfer values are identified separately; existing Transfermarkt references remain attached to the previously researched player profiles.
+- Browse real club squads across ten first divisions, with player profiles, estimated overall and potential ratings, attributes, traits and playstyles.
+- Set formations, select your starting eleven, assign roles and instructions, choose set-piece takers and review opposition analysis.
+- Manage morale, captaincy, relationships, promises and player concerns.
+- Set individual development plans, including position training and plans with attribute trade-offs.
 
-Sources:
+### Matches and competitions
 
-- [UEFA club rankings](https://www.uefa.com/nationalassociations/uefarankings/club/)
-- [FotMob](https://www.fotmob.com/)
-- [Transfermarkt](https://www.transfermarkt.com/)
-- [UEFA Champions League 2026/27 regulations](https://documents.uefa.com/r/Regulations-of-the-UEFA-Champions-League-2026/27/Article-17-Match-system-league-phase-Online?contentId=z80npkZwtB5MkmwVqnk6XA)
+- Play matches with a clock, commentary, substitutions, tactical changes and team talks. Use instant results when you want to move faster.
+- Follow league tables, schedules, domestic cups and season awards. The Data Hub includes match statistics and shot maps when match events are available.
+- Play through a 36-club Champions League simulation. Its global field draws from all ten leagues, with places recalculated using squad strength, club prestige and European honours. Europa League and Conference League draw from the European leagues.
+- Follow MLS conference standings and playoffs. Domestic formats and qualification rules are simplified game models.
 
-This is an unofficial fan prototype.
+### Recruitment and development
+
+- Negotiate transfer fees and wages separately, make loan offers, list players, and respond to bids and competing interest.
+- Hire scouts, send them on missions and review reports. The academy receives nine generated prospects per intake.
+- Move eligible players between the academy, reserves and first team. Backroom staff and facilities influence development and recovery.
+
+### Club management
+
+- Manage budgets, wages, sponsorships, loans, facilities and stadium projects in Finances.
+- Review the club vision, board objectives, staff, medical reports, manager reputation and job opportunities.
+- Advance the calendar through decisions, injuries, negotiations and other events. Daily actions have different costs against the action limit.
+
+## Database and ratings
+
+The database covers 200 clubs across the first divisions of England, Spain, Italy, Germany, France, Portugal, the Netherlands, Saudi Arabia, the United States and Brazil. The squad snapshot contains 5,946 FotMob-listed player entries from 28 December 2026.
+
+Player identities, listed positions and available season statistics come from FotMob. In-game attributes, potential, traits, tactical descriptions and generated academy players are game estimates or fictional content. Some market values retain Transfermarkt references. Other values use FotMob estimates or the game’s valuation model. Values and club prestige can change during a career.
+
+The game uses its own global Champions League qualification model, including non-European clubs. It does not reproduce UEFA’s actual eligibility rules. Lower divisions and all real registration rules are outside the current scope.
+
+## Running locally
+
+The game is a static site built with HTML, CSS and JavaScript. Open `index.html` through a local web server. No build step is required. Google sign-in and cloud saves depend on the configured Firebase project and an authorized hosting domain.
+
+## Project files
+
+| File | Purpose |
+| --- | --- |
+| `index.html` | Page entry point |
+| `game.js` | Game screens, matches, tactics and transfers |
+| `world.js` | Leagues, competitions, club finances and world simulation |
+| `career.js` | Career progression, morale, relationships and awards |
+| `development.js` | Training plans and player development |
+| `data.js`, `real-teams.js` | Club and player data |
+| `store.js`, `cloud.js` | Local storage, sign-in and cloud saves |
+| `style.css`, `assets/` | Interface styles, club logos and flags |
+
+## Sources
+
+- [FotMob](https://www.fotmob.com/) for squad and season data
+- [Transfermarkt](https://www.transfermarkt.com/) for referenced market values
+- [UEFA club rankings](https://www.uefa.com/nationalassociations/uefarankings/club/) for historical ranking context
+
+Touchline Manager is an unofficial fan project. Club names and marks belong to their respective owners.
