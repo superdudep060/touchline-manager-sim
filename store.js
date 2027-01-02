@@ -33,5 +33,6 @@ window.TouchlineBoot=async uid=>{
       for(const [k,v] of legacy){await store.set(k,v);await write(os=>os.delete(k));local('removeItem',k)}
     }else local('setItem','touchline-declined:'+uid,'1');
   }
-  await new Promise((ok,no)=>{const script=document.createElement('script');script.src='game.js';script.onload=ok;script.onerror=no;document.body.appendChild(script)});
+  // game.js starts the game, so it loads after the files it uses
+  for(const src of ['market.js','youth.js','match.js','game.js'])await new Promise((ok,no)=>{const script=document.createElement('script');script.src=src;script.onload=ok;script.onerror=no;document.body.appendChild(script)});
 };

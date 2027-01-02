@@ -73,3 +73,16 @@ The game is a static site built with HTML, CSS and JavaScript. Open `index.html`
 - [UEFA club rankings](https://www.uefa.com/nationalassociations/uefarankings/club/) for historical ranking context
 
 Touchline Manager is an unofficial fan project. Club names and marks belong to their respective owners.
+
+## Files
+
+| File | Contents |
+|---|---|
+| `index.html`, `style.css` | Page and styling |
+| `cloud.js`, `store.js` | Sign-in, cloud saves, on-device saves and script loading |
+| `data.js`, `real-teams.js`, `youth-data.js` | Clubs and players |
+| `career.js`, `development.js`, `world.js` | Career events, training and roles, competitions |
+| `market.js` | Transfers |
+| `youth.js` | Academy, scouting, youth competitions and reserve leagues |
+| `match.js` | Touchline shouts, player instructions and opposition changes |
+| `game.js` | Screens, match engine and game flow (loads last) |

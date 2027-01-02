@@ -1,0 +1,16 @@
+'use strict';
+/* Live match management: touchline shouts, player instructions and the opposition reacting. */
+const SHOUTS={push:['Push forward',1.14,1.1,0,'More attacking, but you leave gaps.'],tight:['Tighten up',.88,.84,0,'Harder to break down, fewer chances.'],press:['Press them',1.06,.92,.09,'Win it back early. Tires your players.'],calm:['Keep calm',.98,.93,-.03,'Control the game and save energy.'],fire:['Fire them up',1.08,1.02,.04,'A lift going forward.']};
+// [attack, goals conceded, extra stamina used] for each player instruction
+const INSTRUCTION_EFFECT={'Stay wide':[.008,0,0],'Cut inside':[.014,.006,0],'Press more':[0,-.014,.045],'Hold position':[-.007,-.014,-.015],'Roam':[.015,.01,.025],'Overlap':[.015,.012,.04]};
+const instructionDrain=(side,p,config)=>side.own?INSTRUCTION_EFFECT[config.playerInstructions[p.id]]?.[2]||0:0;
+function matchEffect(side,minute,config){let attack=1,concede=1,drain=0;if(side.own){for(const p of side.players){const e=INSTRUCTION_EFFECT[config.playerInstructions[p.id]];if(e){attack+=e[0];concede+=e[1]}}const shout=live?.shout;if(shout&&minute>shout.from&&minute<=shout.from+10){const [,a,c,d]=SHOUTS[shout.id];attack*=a;concede*=c;drain=d}}return {attack:Math.max(.85,Math.min(1.25,attack)),concede:Math.max(.8,Math.min(1.2,concede)),drain}}
+// the other manager changes approach according to the score
+function adaptOpposition(side,sides,minute,hg,ag,events,assess){if(minute%5)return;const diff=side===sides[0]?hg-ag:ag-hg,other=sides[0]===side?sides[1]:sides[0],next=aiTactics(side.c,other.c,diff,minute),now=live?.opposition;
+ if(!now){side.ai=next;assess(side);if(live)live.opposition={mentality:next.mentality,press:next.press};return}
+ if(next.mentality===now.mentality&&next.press===now.press){side.ai=next;assess(side);return}side.ai=next;assess(side);if(live){live.opposition={mentality:next.mentality,press:next.press};if(minute>1)events.push({m:minute,kind:'Tactics',club:side.c,text:side.c+' change approach: '+next.mentality.toLowerCase()+' mentality, '+next.press.toLowerCase()+' press.'})}}
+function shoutBar(){if(!live||!['first','second','half'].includes(live.phase))return '';const active=live.shout&&live.minute<live.shout.from+10?live.shout:null;return '<section class="card"><h2>Touchline shouts</h2><div class="row">'+Object.entries(SHOUTS).map(([id,x])=>'<button type="button" data-shout="'+id+'" class="'+(active?.id===id?'primary':'')+'" title="'+x[4]+'"'+(active?' disabled':'')+'>'+x[0]+'</button>').join('')+'</div><p class="muted">'+(active?SHOUTS[active.id][0]+': '+SHOUTS[active.id][4]+' Until minute '+(active.from+10)+'.':'A shout lasts 10 match minutes.')+(live.opposition?' Opposition: '+live.opposition.mentality.toLowerCase()+', '+live.opposition.press.toLowerCase()+' press.':'')+'</p></section>'}
+// pointerdown, because the running match redraws the page several times a second
+function giveShout(id){if(!live||(live.shout&&live.minute<live.shout.from+10))return;live.shout={id,from:live.minute};message='You shout: '+SHOUTS[id][0]+'.';save();render()}
+addEventListener('pointerdown',e=>{const b=e.target.closest('[data-shout]');if(b&&!b.disabled){e.preventDefault();giveShout(b.dataset.shout)}});
+addEventListener('click',e=>{const b=e.target.closest('[data-shout]');if(b&&!e.detail)giveShout(b.dataset.shout)});
